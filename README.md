@@ -1,6 +1,6 @@
 # MaaAutomatesDailies
 
-**MAD · MAA 值日生** 是一个 Windows 上的《明日方舟》国服日常脚本。到点后，它检查 MAA 和游戏更新，启动指定的 MuMu 安卓实例，调用 MaaCore 跑完日常，再关闭模拟器。定时执行由 Windows 任务计划程序负责。
+**MaaAutomatesDailies（MAD）** 是一个 Windows 上的《明日方舟》国服日常脚本。到点后，它检查 MAA 和游戏更新，启动指定的 MuMu 安卓实例，调用 MaaCore 跑完日常，再关闭模拟器。定时执行由 Windows 任务计划程序负责。
 
 ## Windows 版
 
@@ -9,11 +9,12 @@
 1. 将 ZIP **全部解压**到一个可写、准备长期保留的文件夹，双击 `MaaAutomatesDailies.exe`。启动器会检测本机的 MAA 和 MuMu，也可以手动浏览安装目录。
 2. 缺少 MAA 时，启动器可以从 MAA 官方 GitHub Releases 下载稳定版，校验后解压到所选目录。缺少 MuMu 时，它会从网易官网下载 Windows 安装程序，验证发布者签名，再由你启动安装向导。安装完 MuMu 后创建安卓实例，回到启动器重新检测。
 3. 选择要跑日常的实例，保存配置。分辨率推荐 **1920×1080**。如果该实例里还没有《明日方舟》官服，首次运行日常时会自动从鹰角官网下载并安装 APK。首次登录和游戏要求的验证需在 MuMu 内完成。
-4. 先运行一次配置检查，再执行日常。默认用现有理智刷 `1-7`，请确认该关已解锁代理指挥。需要每天自动执行时，在启动器中启用每天 12:30 的计划任务，之后可以关闭启动器。
+4. 先运行一次配置检查，再执行日常。默认用现有理智刷 `1-7`，请确认该关已解锁代理指挥。
+5. 要自动执行，在启动器的「每日时间」选择 Windows 本地时间，默认 **12:30**。点击「应用每日计划」会保存配置并创建或更新 Windows 计划任务。「保存配置」只保存本地设置。以后改时间，再点一次「应用每日计划」即可。
 
-空闲时点 **×** 即可退出。检测、下载或日常执行期间点 **×**，可以选择停止当前操作并退出，或留在窗口继续执行。每天 12:30 的计划任务由 Windows 独立管理。
+空闲时点 **×** 即可退出。检测、下载或日常执行期间点 **×**，可以选择停止当前操作并退出，或留在窗口继续执行。计划任务由 Windows 独立管理，关闭启动器后仍会按已设置的时间执行。
 
-便携版的任务清单在 `app\daily_tasks.json`，保存的本机路径在 `app\config.local.json`。计划任务会引用解压目录。移动程序前，请先在 Windows 任务计划程序中移除原来的 `MAA-Arknights-Daily`，再从新位置注册。
+便携版的任务清单在 `app\daily_tasks.json`，本机路径和时间保存在 `app\config.local.json`。从源码版换到便携版或迁移目录时，先保留旧目录，从新位置点击「应用每日计划」。程序会核对旧任务的所有者、项目文件与启动命令，并让同一个 `MAA-Arknights-Daily` 任务指向新位置。若旧目录已经删除，请先在 Windows 任务计划程序中确认旧任务属于本项目，再手动移除并重新注册。
 
 ## 从源码运行
 
@@ -37,6 +38,7 @@ notepad config.local.json
 | `maa_dir` | 已解压的 MAA 目录，里面应能看到 `MAA.exe`、`MaaCore.dll` 和 `Python` 文件夹。更新时需要能写入该目录及其上一级。 |
 | `mumu_dir` | 同时包含 `mumu-cli.exe` 和 `adb.exe` 的目录，通常名为 `nx_main`。 |
 | `instance` | MuMu 多开实例的数字编号。用下面的命令列出所有实例，按名称找到目标编号。 |
+| `daily_time` | 可选。Windows 本地时间，使用 24 小时制字符串，例如 `"08:05"` 或 `"21:45"`。旧配置没有此项时使用 `"12:30"`。 |
 
 ```powershell
 $config = Get-Content -Raw -Encoding UTF8 .\config.local.json | ConvertFrom-Json
@@ -59,7 +61,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\register-task.ps1
 Get-ScheduledTaskInfo -TaskName MAA-Arknights-Daily
 ```
 
-默认每天按 **Windows 本地时间 12:30** 触发。电脑需要开机，设置任务的 Windows 用户需要保持登录。任务启用了错过后补跑，失败时每隔 15 分钟重试一次，最多两次。手动触发可用 `Start-ScheduledTask -TaskName MAA-Arknights-Daily`，暂停定时可用 `Disable-ScheduledTask -TaskName MAA-Arknights-Daily`。
+脚本读取 `config.local.json` 中的 `daily_time`。修改配置后，再运行一次注册命令即可更新时间。也可以在命令中直接指定时间，覆盖本次注册使用的配置值，例如每天 21:45 执行。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\register-task.ps1 -DailyTime '21:45'
+```
+
+`-DailyTime` 只影响 Windows 计划任务，不会改写 JSON。时间格式为 `HH:mm`，范围从 `00:00` 到 `23:59`，小时和分钟各占两位。任务跟随 Windows 本地时钟。电脑需要开机，设置任务的 Windows 用户需要保持登录。任务启用了错过后补跑，失败时每隔 15 分钟重试一次，最多两次。手动触发可用 `Start-ScheduledTask -TaskName MAA-Arknights-Daily`，暂停定时可用 `Disable-ScheduledTask -TaskName MAA-Arknights-Daily`。
 
 注册前可在脚本命令末尾加上 `-WhatIf` 预览时间、解释器和工作目录。安装了多套 Python 时，可以用 `-PythonPath 'C:\Tools\Python313\python.exe'` 指定其中一套。
 

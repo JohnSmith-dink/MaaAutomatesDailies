@@ -16,9 +16,9 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32.SafeHandles;
 
-[assembly: AssemblyTitle("MAA 值日生")]
+[assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.1.1.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -41,7 +41,7 @@ namespace MaaAutomatesDailies
             using (var mutex = new Mutex(true, name, out first))
             {
                 if (first) Application.Run(new Launcher());
-                else MessageBox.Show("这个目录的值日生窗口已经打开。", "MAA 值日生", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else MessageBox.Show("这个目录的 MaaAutomatesDailies 窗口已经打开。", "MaaAutomatesDailies", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
     }
@@ -67,6 +67,7 @@ namespace MaaAutomatesDailies
         public string maa_dir { get; set; }
         public string mumu_dir { get; set; }
         public int? instance { get; set; }
+        public string daily_time { get; set; }
     }
 
     // Each command receives its own non-inheritable job handle, held only by the GUI.
@@ -142,6 +143,7 @@ namespace MaaAutomatesDailies
         private readonly TextBox maa = new TextBox();
         private readonly TextBox mumu = new TextBox();
         private readonly ComboBox devices = new ComboBox();
+        private readonly DateTimePicker dailyTime = new DateTimePicker();
         private readonly TextBox output = new TextBox();
         private readonly Label status = new Label();
         private bool busy;
@@ -154,29 +156,29 @@ namespace MaaAutomatesDailies
             Font = new Font("Microsoft YaHei UI", 9F);
             ForeColor = ink;
             BackColor = Color.White;
-            Text = "MAA 值日生 · 明日方舟";
+            Text = "MaaAutomatesDailies · 明日方舟";
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(650, 475);
-            ClientSize = new Size(775, 540);
+            ClientSize = new Size(775, 565);
 
             var rows = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(20, 12, 20, 16) };
             rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach (int height in new[] { 55, 36, 120, 55, 33 })
+            foreach (int height in new[] { 55, 36, 152, 55, 33 })
                 rows.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             rows.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Controls.Add(rows);
 
-            var title = Caption("MAA 值日生", 22, true);
+            var title = Caption("MaaAutomatesDailies", 22, true);
             title.ForeColor = accent;
             rows.Controls.Add(title, 0, 0);
             rows.Controls.Add(Caption("安装目录与模拟器", 11, true), 0, 1);
 
-            var settings = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, RowCount = 3, ColumnCount = 4 };
+            var settings = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, RowCount = 4, ColumnCount = 4 };
             settings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 86));
             settings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             settings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
             settings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125));
-            for (int i = 0; i < 3; i++) settings.RowStyles.Add(new RowStyle(SizeType.Percent, 33.3333F));
+            for (int i = 0; i < 4; i++) settings.RowStyles.Add(new RowStyle(SizeType.Percent, 25F));
             rows.Controls.Add(settings, 0, 2);
             AddPath(settings, 0, "MAA 目录", maa, "下载 MAA…", DownloadMaa);
             AddPath(settings, 1, "MuMu 目录", mumu, "下载安装器…", DownloadMumu);
@@ -188,7 +190,22 @@ namespace MaaAutomatesDailies
             controlsDuringIdle.Add(devices);
             settings.Controls.Add(devices, 1, 2);
             settings.Controls.Add(ActionButton("自动检测", "正在检测安装和实例", () => Detect(true)), 2, 2);
-            settings.Controls.Add(ActionButton("保存配置", "正在保存配置", () => { SaveConfig(); return Task.FromResult("配置已保存"); }), 3, 2);
+            settings.Controls.Add(ActionButton("保存配置", "正在保存配置", () => { SaveConfig(); return Task.FromResult("配置已保存。如需更新 Windows 定时任务，请点击“应用每日计划”。"); }), 3, 2);
+
+            settings.Controls.Add(Caption("每日时间", 9, false), 0, 3);
+            var timeRow = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, WrapContents = false };
+            dailyTime.Format = DateTimePickerFormat.Custom;
+            dailyTime.CustomFormat = "HH':'mm";
+            dailyTime.ShowUpDown = true;
+            dailyTime.Value = DateTime.Today.AddHours(12).AddMinutes(30);
+            dailyTime.Width = 90;
+            dailyTime.Margin = new Padding(1, 7, 8, 0);
+            dailyTime.AccessibleName = "每日运行时间（Windows 本地时间，24 小时制）";
+            controlsDuringIdle.Add(dailyTime);
+            timeRow.Controls.Add(dailyTime);
+            timeRow.Controls.Add(new Label { Text = "Windows 本地时间（24 小时制）", AutoSize = true, Margin = new Padding(0, 9, 0, 0) });
+            settings.Controls.Add(timeRow, 1, 3);
+            settings.SetColumnSpan(timeRow, 3);
 
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty, Padding = new Padding(0, 6, 0, 0) };
             var daily = ActionButton("运行日常", "正在运行日常", () => RunDaily(false));
@@ -203,7 +220,7 @@ namespace MaaAutomatesDailies
             check.Dock = DockStyle.None;
             check.Width = 132;
             actions.Controls.Add(check);
-            var schedule = ActionButton("设置每日 12:30", "正在设置计划任务", Schedule);
+            var schedule = ActionButton("应用每日计划", "正在更新 Windows 定时任务", Schedule);
             schedule.Dock = DockStyle.None;
             schedule.Width = 136;
             actions.Controls.Add(schedule);
@@ -306,6 +323,14 @@ namespace MaaAutomatesDailies
                 maa.Text = cfg.maa_dir ?? "";
                 mumu.Text = cfg.mumu_dir ?? "";
                 if (cfg.instance.HasValue) devices.Text = cfg.instance.Value.ToString(CultureInfo.InvariantCulture);
+                if (cfg.daily_time != null)
+                {
+                    DateTime parsed;
+                    if (DateTime.TryParseExact(cfg.daily_time, "HH':'mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out parsed))
+                        dailyTime.Value = DateTime.Today.Add(parsed.TimeOfDay);
+                    else
+                        Append("配置中的每日时间格式有误，已使用 12:30。");
+                }
             }
             catch (Exception ex) { Append("本机配置读取失败：" + ex.Message); }
         }
@@ -329,7 +354,8 @@ namespace MaaAutomatesDailies
             var cfg = new Configuration {
                 maa_dir = InstalledPath(maa, "MAA", "MAA.exe", "MaaCore.dll"),
                 mumu_dir = InstalledPath(mumu, "MuMu", "mumu-cli.exe", "adb.exe"),
-                instance = CurrentIndex()
+                instance = CurrentIndex(),
+                daily_time = SelectedDailyTime()
             };
             if (!cfg.instance.HasValue) throw new InvalidDataException("请选择 MuMu 实例，或填写非负整数索引。");
             string temp = Path.Combine(AppFolder, ".config-" + Guid.NewGuid().ToString("N") + ".tmp");
@@ -396,15 +422,21 @@ namespace MaaAutomatesDailies
             return check ? "配置与版本检查已完成" : "日常执行结束，请查看运行结果";
         }
 
+        private string SelectedDailyTime()
+        {
+            return dailyTime.Value.ToString("HH':'mm", CultureInfo.InvariantCulture);
+        }
+
         private async Task<string> Schedule()
         {
             SaveConfig();
+            string time = SelectedDailyTime();
             string ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
             const string command = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $ErrorActionPreference='Stop'; " +
-                "& (Join-Path (Get-Location) 'register-task.ps1') -PythonPath $env:MAA_LAUNCHER_PYTHON";
+                "& (Join-Path (Get-Location) 'register-task.ps1') -PythonPath $env:MAA_LAUNCHER_PYTHON -DailyTime $env:MAA_LAUNCHER_DAILY_TIME";
             await Command(ps, new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) }, false);
-            return "已设置每日 12:30（Windows 本地时间）";
+                "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) }, false, time);
+            return "定时任务已设为每日 " + time + "（Windows 本地时间）。";
         }
 
         private string[] PythonArgs(string module, params string[] args)
@@ -437,7 +469,7 @@ namespace MaaAutomatesDailies
             return escaped.Append('\\', 2 * slashes).Append('"').ToString();
         }
 
-        private async Task<string> Command(string exe, string[] args, bool jsonResult)
+        private async Task<string> Command(string exe, string[] args, bool jsonResult, string scheduleTime = null)
         {
             if (closing) throw new OperationCanceledException();
             using (var job = CommandJob.Create())
@@ -446,7 +478,7 @@ namespace MaaAutomatesDailies
                 bool exited = false;
                 try
                 {
-                    string result = await Task.Run(() => RunCommand(exe, args, jsonResult, job, () => exited = true));
+                    string result = await Task.Run(() => RunCommand(exe, args, jsonResult, job, () => exited = true, scheduleTime));
                     if (closing) throw new OperationCanceledException();
                     return result;
                 }
@@ -459,7 +491,7 @@ namespace MaaAutomatesDailies
             }
         }
 
-        private string RunCommand(string exe, string[] args, bool jsonResult, CommandJob job, Action onExit)
+        private string RunCommand(string exe, string[] args, bool jsonResult, CommandJob job, Action onExit, string scheduleTime)
         {
             if (!File.Exists(exe)) throw new FileNotFoundException("运行文件缺失，请完整解压程序包：" + exe);
             // The gate does no work until assigned, including when the GUI dies between
@@ -474,6 +506,7 @@ namespace MaaAutomatesDailies
             };
             info.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
             info.EnvironmentVariables["MAA_LAUNCHER_PYTHON"] = Python;
+            if (scheduleTime != null) info.EnvironmentVariables["MAA_LAUNCHER_DAILY_TIME"] = scheduleTime;
             using (var process = new Process { StartInfo = info })
             {
                 string last = "", error = "";
@@ -582,7 +615,7 @@ namespace MaaAutomatesDailies
         private void OnClosing(object sender, FormClosingEventArgs e)
         {
             if (busy && !closing && e.CloseReason == CloseReason.UserClosing &&
-                MessageBox.Show(this, "停止本窗口启动的操作并退出？", "MAA 值日生",
+                MessageBox.Show(this, "停止本窗口启动的操作并退出？", "MaaAutomatesDailies",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             {
                 e.Cancel = true;

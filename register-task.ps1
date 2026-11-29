@@ -1,9 +1,10 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [string] $PythonPath,
     [ValidatePattern('^[^\\/:*?"<>|]+$')]
-    [string] $TaskName = 'MAA-Arknights-Daily'
+    [string] $TaskName = 'MAA-Arknights-Daily',
+    [string] $DailyTime
 )
 
 $ErrorActionPreference = 'Stop'
@@ -12,6 +13,30 @@ $entry = (Get-Item -LiteralPath (Join-Path $root 'run_daily.py')).FullName
 $arguments = '-B -X utf8 "' + $entry + '"'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $userSid = $identity.User.Value
+
+$timeError = 'Daily time must be a 24-hour HH:mm string between 00:00 and 23:59, for example 08:05.'
+if (-not $PSBoundParameters.ContainsKey('DailyTime')) {
+    $DailyTime = '12:30'
+    $configPath = Join-Path $root 'config.local.json'
+    if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        try {
+            $configText = Get-Content -Raw -Encoding UTF8 -LiteralPath $configPath
+            $config = ConvertFrom-Json -InputObject $configText -ErrorAction Stop
+        } catch {
+            throw 'Could not read config.local.json. Use a valid UTF-8 JSON object.'
+        }
+        if ($config -isnot [pscustomobject] -or !$configText.TrimStart().StartsWith('{')) {
+            throw 'config.local.json must contain a JSON object.'
+        }
+        $setting = $config.PSObject.Properties['daily_time']
+        if ($null -ne $setting) {
+            if ($setting.Value -isnot [string]) { throw $timeError }
+            $DailyTime = $setting.Value
+        }
+    }
+}
+if ($DailyTime -notmatch '\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z') { throw $timeError }
+$triggerAt = [DateTime]::Today.AddHours([int]$DailyTime.Substring(0, 2)).AddMinutes([int]$DailyTime.Substring(3, 2))
 
 function Find-Pythonw([string] $Command, [string[]] $LauncherArgs) {
     # Output ASCII JSON so paths survive Windows PowerShell's console encoding.
@@ -58,6 +83,8 @@ if (-not $pythonw) {
     throw 'Install 64-bit Windows CPython 3.10+ with pythonw.exe, or pass -PythonPath C:\path\to\python.exe.'
 }
 
+$description = 'Update Arknights and MAA and run the daily routine.'
+$legacyDescription = '启动 MuMu，核对并更新明日方舟和 MAA，再完成当日任务。'
 $existing = Get-ScheduledTask | Where-Object { $_.TaskPath -eq '\' -and $_.TaskName -eq $TaskName }
 if ($existing) {
     $priorUser = $existing.Principal.UserId
@@ -66,27 +93,39 @@ if ($existing) {
             [Security.Principal.SecurityIdentifier]).Value
     }
     $priorActions = @($existing.Actions)
-    if ($priorUser -ne $userSid -or $priorActions.Count -ne 1 -or
-        $priorActions[0].WorkingDirectory -ne $root -or $priorActions[0].Arguments -ne $arguments -or
-        [IO.Path]::GetFileName($priorActions[0].Execute) -ine 'pythonw.exe') {
-        throw "Task '$TaskName' belongs to another user, action, or checkout. Choose a different -TaskName."
+    $conflict = "Task '$TaskName' could not be identified as this user's MaaAutomatesDailies task. Choose a different -TaskName."
+    if ($priorUser -ne $userSid -or $priorActions.Count -ne 1) {
+        throw $conflict
+    }
+    $priorAction = $priorActions[0]
+    $priorRoot = $priorAction.WorkingDirectory
+    if (!$priorRoot -or ![IO.Path]::IsPathRooted($priorRoot) -or
+        ![IO.Path]::IsPathRooted($priorAction.Execute) -or
+        [IO.Path]::GetFileName($priorAction.Execute) -ine 'pythonw.exe' -or
+        $priorAction.Arguments -cne ('-B -X utf8 "' + (Join-Path $priorRoot 'run_daily.py') + '"')) {
+        throw $conflict
+    }
+    if ($priorRoot -ine $root) {
+        if (@($description, $legacyDescription) -cnotcontains $existing.Description) { throw $conflict }
+        foreach ($marker in @('run_daily.py', 'maa_run.py', 'maa_update.py', 'register-task.ps1')) {
+            if (!(Test-Path -LiteralPath (Join-Path $priorRoot $marker) -PathType Leaf)) { throw $conflict }
+        }
     }
 }
 
+$trigger = New-ScheduledTaskTrigger -Daily -At $triggerAt
+# A timezone-free task boundary follows the Windows local clock after timezone changes.
+$trigger.StartBoundary = $triggerAt.ToString("yyyy-MM-dd'T'HH:mm:ss", [Globalization.CultureInfo]::InvariantCulture)
 $plan = @{
     TaskPath = '\'
     TaskName = $TaskName
     Action = New-ScheduledTaskAction -Execute $pythonw -Argument $arguments -WorkingDirectory $root
-    Trigger = New-ScheduledTaskTrigger -Daily -At ([DateTime]::Today.AddHours(12).AddMinutes(30))
+    Trigger = $trigger
     Principal = New-ScheduledTaskPrincipal -UserId $userSid -LogonType Interactive -RunLevel Limited
     Settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 15) -ExecutionTimeLimit (New-TimeSpan -Hours 5) -MultipleInstances IgnoreNew
 }
 
-if ($PSCmdlet.ShouldProcess("\$TaskName", "Schedule $pythonw $arguments daily at 12:30 local time")) {
-    if ($existing) {
-        Set-ScheduledTask @plan | Out-Null
-    } else {
-        Register-ScheduledTask @plan -Description 'Update Arknights and MAA and run the daily routine.' | Out-Null
-    }
-    Write-Output "Scheduled '\$TaskName' for 12:30 local time when the current Windows user is logged in."
+if ($PSCmdlet.ShouldProcess("\$TaskName", "Schedule $pythonw $arguments daily at $DailyTime local time")) {
+    Register-ScheduledTask @plan -Description $description -Force:([bool]$existing) | Out-Null
+    Write-Output "Scheduled '\$TaskName' for $DailyTime local time when the current Windows user is logged in."
 }

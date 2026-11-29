@@ -123,3 +123,17 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\build-release.
 脚本编译图形启动器，并自动下载固定版本的 Python 嵌入式运行环境和 Inno Setup 编译器。它会核对两个下载文件的 SHA-256，验证编译器的发布者签名，然后在临时目录运行编译器。[Python 嵌入式发行版](https://docs.python.org/3/using/windows.html#the-embeddable-package) · [Inno Setup](https://jrsoftware.org/inno-setup)
 
 `dist\` 下会生成单文件安装程序 `MaaAutomatesDailies-windows-x64.exe`、带版本号的便携 ZIP，以及各自的 `.sha256` 文件。可以用 `Get-FileHash -Algorithm SHA256` 核对下载文件。
+
+## Code signing policy
+
+v0.4.0 的 Windows 安装程序尚未签名。项目正在准备 SignPath Foundation 的免费开源签名申请。拟签名的文件是本项目编译的启动器和安装程序。计划由维护者 JohnSmith-dink 审查发布代码、核对公开提交与构建产物，并逐次批准签名。[Windows 发布记录](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases) · [SignPath Foundation 的签名条件](https://signpath.org/terms)
+
+## 隐私与联网
+
+启动器在本机保存安装路径、定时时间、所选模拟器、运行日志和任务进度，通过本机 ADB 连接控制 MuMu。你在模拟器中的游戏界面登录。启动器不会向项目维护者发送账号凭据、日志或截图。
+
+检查版本和下载更新时，启动器会按需访问 GitHub、MAA 资源服务和鹰角的官方服务器或 CDN。下载 MuMu 时会访问网易的下载服务。这些服务会收到来源 IP、请求的资源和 HTTP 请求头。游戏和模拟器自身的联网行为适用各自的隐私政策。[GitHub 隐私声明](https://docs.github.com/zh/site-policy/privacy-policies/github-general-privacy-statement) · [《明日方舟》隐私政策](https://user.hypergryph.com/protocol/plain/ak/privacy)
+
+## 许可证
+
+本仓库自有的代码和任务配置按 MIT 许可证发布。随包提供的 CPython 和微软运行库适用各自的许可，CPython 的许可位于 `runtime\LICENSE.txt`。MAA、MuMu 和《明日方舟》由各自的发布方提供。[MIT 许可证全文](LICENSE)

@@ -56,6 +56,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $project $file) -Destination $app
     }
     Copy-Item -LiteralPath (Join-Path $project 'README.md') -Destination $package
+    Copy-Item -LiteralPath (Join-Path $project 'LICENSE') -Destination $package
     $exe = Join-Path $package "$product.exe"
     & $csc /nologo /target:winexe /platform:x64 /optimize+ /debug- /codepage:65001 "/out:$exe" `
         /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll `

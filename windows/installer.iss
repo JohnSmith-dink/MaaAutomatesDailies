@@ -31,12 +31,13 @@ SolidCompression=yes
 Name: "zhcn"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Files]
-Source: "{#Payload}\{#Product}.exe"; DestDir: "{app}"; Flags: replacesameversion
+Source: "installed.marker"; DestDir: "{app}"; DestName: ".installed"; Flags: onlyifdoesntexist
 Source: "{#Payload}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\runtime\*"; DestDir: "{app}\runtime"; Flags: replacesameversion recursesubdirs
 Source: "{#Payload}\app\*"; Excludes: "config.local.json,daily_tasks.json"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs
 Source: "{#Payload}\app\daily_tasks.json"; DestDir: "{app}\app"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#Payload}\{#Product}.exe"; DestDir: "{app}"; Flags: replacesameversion
 
 [Icons]
 Name: "{userprograms}\{#Product}"; Filename: "{app}\{#Product}.exe"; WorkingDir: "{app}"

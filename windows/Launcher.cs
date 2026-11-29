@@ -18,7 +18,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.5.0.0")]
+[assembly: AssemblyVersion("0.6.0.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -37,12 +37,48 @@ namespace MaaAutomatesDailies
             string name;
             using (var sha = SHA256.Create())
                 name = @"Local\MaaAutomatesDailies-" + BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(location)));
+            string marker = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".installed");
+            FileStream installation = null;
+            try
+            {
+                if (File.Exists(marker)) installation = File.Open(marker, FileMode.Open, FileAccess.Read, FileShare.Read);
+            }
+            catch (IOException ex)
+            {
+                int error = ex.HResult & 0xffff;
+                if (error == 32 || error == 33)
+                {
+                    // The installer must be able to replace this executable immediately.
+                    try { using (Process.Start(UpdateCommand("OpenWhenReady"))) { } }
+                    catch (Win32Exception launchError) { Trace.WriteLine(launchError); }
+                }
+                else MessageBox.Show(ex.Message, "无法打开安装目录", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                MessageBox.Show(ex.Message, "无法打开安装目录", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
             bool first;
+            using (installation)
             using (var mutex = new Mutex(true, name, out first))
             {
-                if (first) Application.Run(new Launcher());
+                if (first) Application.Run(new Launcher(installation != null));
                 else MessageBox.Show("这个目录的 MaaAutomatesDailies 窗口已经打开。", "MaaAutomatesDailies", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
+        }
+
+        internal static ProcessStartInfo UpdateCommand(string mode)
+        {
+            string script = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app", "launcher-update.ps1");
+            string ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+            int pid;
+            using (var current = Process.GetCurrentProcess()) pid = current.Id;
+            return new ProcessStartInfo(ps, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script +
+                "\" -Mode " + mode + " -ParentId " + pid.ToString(CultureInfo.InvariantCulture)) {
+                WorkingDirectory = Environment.SystemDirectory, UseShellExecute = false, CreateNoWindow = true
+            };
         }
     }
 
@@ -134,7 +170,7 @@ namespace MaaAutomatesDailies
         protected override bool ReleaseHandle() { return CloseHandle(handle); }
     }
 
-    internal sealed class Launcher : Form
+    internal sealed class Launcher : Form, IMessageFilter
     {
         private readonly string root = AppDomain.CurrentDomain.BaseDirectory;
         private string AppFolder { get { return Path.Combine(root, "app"); } }
@@ -164,8 +200,13 @@ namespace MaaAutomatesDailies
         private bool busy;
         private volatile bool closing;
         private CommandJob activeJob;
+        private System.Windows.Forms.Timer updateTimer;
+        private Process updateHelper;
+        private bool updateReady;
+        private DateTime lastInputUtc, nextUpdateUtc;
+        private string[] savedSettings;
 
-        public Launcher()
+        public Launcher(bool installed)
         {
             SuspendLayout();
             Font = new Font("Microsoft YaHei UI", 9F);
@@ -300,11 +341,96 @@ namespace MaaAutomatesDailies
                 ReadConfig();
                 if (File.Exists(ConfigPath))
                     status.Text = "已载入本机配置。改好时间后可点“应用每日计划”。点“一键托管”会立即跑一次日常。";
+                bool reopened = Environment.GetEnvironmentVariable("MAA_LAUNCHER_UPDATED_REOPEN") == "1";
+                Environment.SetEnvironmentVariable("MAA_LAUNCHER_UPDATED_REOPEN", null);
+                if (installed)
+                {
+                    savedSettings = SettingsValues();
+                    lastInputUtc = DateTime.UtcNow;
+                    if (reopened) nextUpdateUtc = lastInputUtc.AddHours(12);
+                    Application.AddMessageFilter(this);
+                    updateTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+                    updateTimer.Tick += CheckLauncherUpdate;
+                    updateTimer.Start();
+                }
             };
             FormClosing += OnClosing;
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
             ResumeLayout(true);
+        }
+
+        public bool PreFilterMessage(ref Message message)
+        {
+            int id = message.Msg;
+            if ((id >= 0x100 && id <= 0x109) || (id >= 0x200 && id <= 0x20e) || (id >= 0xa0 && id <= 0xad))
+                lastInputUtc = DateTime.UtcNow;
+            return false;
+        }
+
+        private string[] SettingsValues()
+        {
+            int? index = CurrentIndex();
+            return new[] { maa.Text, mumu.Text, index.HasValue ? index.Value.ToString(CultureInfo.InvariantCulture) : devices.Text, SelectedDailyTime() };
+        }
+
+        private void CheckLauncherUpdate(object sender, EventArgs e)
+        {
+            if (closing) return;
+            try
+            {
+                if (updateHelper != null && updateHelper.HasExited)
+                {
+                    updateHelper.Dispose();
+                    updateHelper = null;
+                    updateReady = false;
+                }
+                if (updateHelper == null)
+                {
+                    if (DateTime.UtcNow < nextUpdateUtc) return;
+                    nextUpdateUtc = DateTime.UtcNow.AddHours(12);
+                    StartUpdateCheck();
+                    return;
+                }
+                if (!updateReady || busy || waitingForMumu || !Enabled || (advanced && ContainsFocus) ||
+                    (DateTime.UtcNow - lastInputUtc).TotalSeconds < 60 || !SettingsValues().SequenceEqual(savedSettings)) return;
+
+                // EOF is a normal user exit. Only this idle handoff authorizes reopening.
+                updateReady = false;
+                byte[] reopen = Encoding.ASCII.GetBytes("REOPEN\n");
+                var pipe = updateHelper.StandardInput.BaseStream;
+                pipe.Write(reopen, 0, reopen.Length);
+                pipe.Flush();
+                Close();
+            }
+            catch (Exception ex) { Append("启动器更新检查暂未完成：" + ex.Message); }
+        }
+
+        private void StartUpdateCheck()
+        {
+            string script = Path.Combine(AppFolder, "launcher-update.ps1");
+            if (!File.Exists(script)) return;
+            var info = Program.UpdateCommand("Gui");
+            info.RedirectStandardInput = true;
+            info.RedirectStandardOutput = true;
+            var helper = new Process { StartInfo = info };
+            helper.OutputDataReceived += delegate(object s, DataReceivedEventArgs args)
+            {
+                if (args.Data != "MAA_UPDATE_READY" || closing) return;
+                try { BeginInvoke((Action)delegate { if (updateHelper == helper) updateReady = true; }); }
+                catch (InvalidOperationException) { }
+            };
+            try
+            {
+                helper.Start();
+                helper.BeginOutputReadLine();
+                updateHelper = helper;
+            }
+            catch
+            {
+                helper.Dispose();
+                throw;
+            }
         }
 
         private void SetAdvanced(bool show)
@@ -506,6 +632,7 @@ namespace MaaAutomatesDailies
                 else File.Move(temp, ConfigPath);
                 RememberInstance(cfg.instance);
                 schedule.Visible = true;
+                if (updateTimer != null) savedSettings = SettingsValues();
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }
@@ -775,6 +902,7 @@ namespace MaaAutomatesDailies
             };
             info.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
             info.EnvironmentVariables["MAA_LAUNCHER_PYTHON"] = Python;
+            info.EnvironmentVariables["MAA_LAUNCHER_GUI"] = "1";
             if (scheduleTime != null) info.EnvironmentVariables["MAA_LAUNCHER_DAILY_TIME"] = scheduleTime;
             using (var process = new Process { StartInfo = info })
             {
@@ -851,6 +979,7 @@ namespace MaaAutomatesDailies
             finally
             {
                 busy = false;
+                lastInputUtc = DateTime.UtcNow;
                 if (!closing)
                     foreach (var control in controlsDuringIdle) control.Enabled = true;
             }
@@ -893,6 +1022,17 @@ namespace MaaAutomatesDailies
             }
             closing = true;
             if (activeJob != null) activeJob.Dispose();
+            if (updateTimer != null)
+            {
+                updateTimer.Dispose();
+                Application.RemoveMessageFilter(this);
+            }
+            if (updateHelper != null)
+            {
+                try { updateHelper.StandardInput.BaseStream.Close(); }
+                catch (IOException) { }
+                finally { updateHelper.Dispose(); }
+            }
         }
     }
 }

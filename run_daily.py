@@ -1,16 +1,43 @@
 """Update MAA and Arknights and run one daily routine on this Windows computer."""
 
+import os
+from pathlib import Path
+import sys
+
+
+ROOT = Path(__file__).resolve().parent
+
+
+def open_install_marker():
+    executable = Path(sys.executable)
+    if (os.name != "nt" or ROOT.name.lower() != "app"
+            or executable.parent != ROOT.parent / "runtime"
+            or executable.name.lower() not in {"python.exe", "pythonw.exe"}):
+        return None
+    try:
+        return (ROOT.parent / ".installed").open("rb")
+    except FileNotFoundError:
+        return None  # Portable ZIP.
+
+
+if __name__ == "__main__":
+    # The scheduler launches pythonw directly. Exit quickly if an installer is
+    # replacing its files, before importing app modules or starting any work.
+    try:
+        install_marker = open_install_marker()
+    except OSError as exc:
+        if sys.stderr is not None:
+            print(f"安装目录暂不可用，请稍后再试。{exc}", file=sys.stderr)
+        sys.exit(1)
+
 import argparse
 import contextlib
 from datetime import datetime, timedelta, timezone
 import ipaddress
 import json
 import logging
-import os
-from pathlib import Path
 import re
 import subprocess
-import sys
 import time
 
 from game_update import PACKAGE, ResourceDownloadInProgress, adb_command, ensure_game, verify_resources
@@ -18,7 +45,6 @@ from maa_config import STATE_DIR, load_config
 from maa_update import core_version, ensure_idle
 
 
-ROOT = Path(__file__).resolve().parent
 STATE = STATE_DIR
 CST = timezone(timedelta(hours=8))
 LOG = logging.getLogger("maa.daily")
@@ -270,7 +296,20 @@ def run(check):
         LOG.info("Daily routine completed for %s.", day)
 
 
-def main():
+def dispatch_launcher_update():
+    try:
+        powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        subprocess.Popen(
+            [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+             "-File", ROOT / "launcher-update.ps1", "-Mode", "Scheduled", "-ParentId", str(os.getpid())],
+            cwd=STATE, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (KeyError, OSError) as exc:
+        LOG.warning("Could not start the launcher update check: %s", exc)
+
+
+def main(*, installed=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Check versions and task setup without playing.")
     args = parser.parse_args()
@@ -281,8 +320,11 @@ def main():
     if sys.stdout is not None:
         handlers.append(logging.StreamHandler(sys.stdout))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=handlers)
+    check_launcher = False
     try:
         with single_run():
+            check_launcher = (installed and not args.check and Path(sys.executable).name.lower() == "pythonw.exe"
+                              and os.environ.get("MAA_LAUNCHER_GUI") != "1")
             run(args.check)
     except AlreadyRunning as exc:
         LOG.warning("%s", exc)
@@ -293,8 +335,11 @@ def main():
     except Exception:
         LOG.exception("Daily run failed. Log: %s", log_path)
         return 1
+    finally:
+        if check_launcher:
+            dispatch_launcher_update()
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(installed=install_marker is not None))

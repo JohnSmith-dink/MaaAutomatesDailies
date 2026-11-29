@@ -24,6 +24,14 @@
 
 安装版的程序目录是 `%LOCALAPPDATA%\Programs\MaaAutomatesDailies`。任务清单在程序目录下的 `app\daily_tasks.json`，本机路径和所选时间保存在 `app\config.local.json`。重装会保留这两个文件。
 
+### 启动器自动更新
+
+从 **v0.6.0** 开始，安装版会在打开窗口时后台检查本仓库的最新正式版。保持窗口打开时，每 12 小时再查一次。使用安装版登记的每日计划也会在本次日常结束后检查，平时可以一直关着启动器。网络或校验失败时会继续使用当前版本。安装中断会记录到日志，后续检查会重试。
+
+发现新版后，程序会核对 GitHub 公布的安装包大小和 SHA-256，再静默覆盖安装。日常运行中、窗口正在操作或还有未保存的设置时会等候。空闲窗口更新后会自动重开。如果你自己关闭了窗口，或由后台计划触发更新，更新后窗口会保持关闭。每日时间、实例选择和自定义任务沿用原配置。更新记录位于 `%LOCALAPPDATA%\MAA-Daily\launcher-updates\update.log`。
+
+从 v0.5.0 或更早的**安装版**升级，只需覆盖安装一次 v0.6.0 或更高版本。原计划已经指向安装版时会自动获得更新功能。从**源码版或便携版**迁移并希望后台也能更新，请按下方步骤把每日计划切换到安装版。
+
 需要便携版时，可以在 [GitHub Releases](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases/latest) 下载以 `windows-x64.zip` 结尾的压缩包，完整解压后打开 `MaaAutomatesDailies.exe`。从旧便携版换到安装版时，先保留旧目录。如果要沿用旧设置，可先关闭启动器，将旧目录中的 `app\config.local.json` 和自定义的 `app\daily_tasks.json` 复制到安装版的对应位置，再打开新版，点「应用每日计划」将原来的 Windows 计划切换到新位置。初次启用或想立即跑一次时，点「一键托管」。
 
 从源码版迁移时，这两个 JSON 文件在原仓库根目录。迁移计划时，程序会核对旧任务的所有者、项目文件和启动命令。如果旧目录已被删除，请先在 Windows 任务计划程序中确认旧任务属于本项目，再手动移除并重新注册。
@@ -126,7 +134,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\build-release.
 
 ## Code signing policy
 
-v0.5.0 的 Windows 安装程序尚未签名。项目已提交 SignPath Foundation 免费开源签名申请，正在等待审核。拟签名的文件是本项目编译的启动器和安装程序。计划由维护者 JohnSmith-dink 审查发布代码、核对公开提交与构建产物，并逐次批准签名。[Windows 发布记录](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases) · [SignPath Foundation 的签名条件](https://signpath.org/terms)
+v0.6.0 的 Windows 安装程序尚未签名。项目已提交 SignPath Foundation 免费开源签名申请，正在等待审核。拟签名的文件是本项目编译的启动器和安装程序。计划由维护者 JohnSmith-dink 审查发布代码、核对公开提交与构建产物，并逐次批准签名。[Windows 发布记录](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases) · [SignPath Foundation 的签名条件](https://signpath.org/terms)
 
 ## 隐私与联网
 

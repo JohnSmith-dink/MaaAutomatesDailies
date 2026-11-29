@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+$')]
-    [string] $Version = 'v0.5.0'
+    [string] $Version = 'v0.6.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,7 +30,7 @@ $innoUrl = "https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/$inno
 $innoSha256 = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
 $publicFiles = @(
     'run_daily.py', 'maa_run.py', 'maa_update.py', 'maa_config.py', 'game_update.py',
-    'setup_tools.py', 'register-task.ps1', 'daily_tasks.json', 'config.example.json'
+    'setup_tools.py', 'launcher_update.py', 'launcher-update.ps1', 'register-task.ps1', 'daily_tasks.json', 'config.example.json'
 )
 
 function Get-VerifiedDownload($name, $url, $sha256) {
@@ -73,6 +73,8 @@ try {
     [IO.File]::WriteAllText((Join-Path $runtime 'python313._pth'),
         "python313.zip`r`n.`r`n..\app`r`n", [Text.Encoding]::ASCII)
     $python = Join-Path $runtime 'python.exe'
+    & $python -B -X utf8 -m unittest discover -s (Join-Path $project 'tests') -p test_launcher_update.py
+    if ($LASTEXITCODE -ne 0) { throw 'Launcher update verification tests failed.' }
 
     $makeZip = @'
 import pathlib, sys, sysconfig, zipfile

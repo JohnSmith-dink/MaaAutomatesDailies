@@ -78,7 +78,7 @@ class LauncherUpdateTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows cache uses Windows file locking")
     def test_stable_release_verifies_and_reuses_cache(self):
         path = self.cache / "v0.6.1" / update.INSTALLER
-        expected = {"version": "0.6.1", "installer": str(path), "sha256": self.digest}
+        expected = {"version": "0.6.1", "installer": str(path.resolve()), "sha256": self.digest}
         self.assertEqual(self.check(), expected)
         self.assertEqual(path.read_bytes(), self.body)
         self.assertEqual(self.check(), expected)

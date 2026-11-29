@@ -117,8 +117,9 @@ try {
         $offer.sha256 -cnotmatch '\A[0-9a-f]{64}\z') { throw 'Invalid release metadata.' }
     $target = [version]$offer.version
     if ($target -le $current -or $target -lt $binaryVersion -or $target -lt $registered) { return }
+    # Build the path locally. Windows can report the same cache directory
+    # using either its long name or its 8.3 alias.
     $package = Join-Path (Join-Path $state ('v' + $offer.version)) 'MaaAutomatesDailies-windows-x64.exe'
-    if ($offer.installer -ine $package) { throw 'Unexpected installer path.' }
 
     if ($Mode -eq 'Gui' -and $parent -and !$parent.HasExited) {
         # The UI replies only when it can close without losing work. If the

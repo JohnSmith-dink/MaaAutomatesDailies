@@ -14,11 +14,11 @@
 | 本机情况 | 需要你做什么 |
 | --- | --- |
 | 已有 MAA、MuMu，只有一个实例且游戏已登录 | 点「一键托管」即可。以后电脑开机、Windows 用户保持登录，到点会自动执行。 |
-| 缺少 MAA 或 MuMu | MAA 会从官方发布页下载、校验并安装到 `%LOCALAPPDATA%\MAA-Daily\components\MAA`。缺 MuMu 时会打开已验证签名的网易安装向导，安装结束后回到启动器点「安装完成，继续」。 |
-| 有多个 MuMu 实例 | 首次选择账号所在的实例，启动器会记住。尚无实例且没有旧选择时，托管会创建一个。 |
+| 缺少 MAA 或 MuMu | MAA 会从官方发布页下载、校验并安装到 `%LOCALAPPDATA%\MAA-Daily\components\MAA`。缺少 MuMu 时，在弹出的网易官方向导中完成安装，保持启动器开着。检测到 MuMu 就绪后，托管会自动继续。如果超过 20 分钟，可点「一键托管」重新检测。 |
+| 有多个 MuMu 实例 | 启动器会列出实例名称和编号。选择账号所在的实例，点「继续托管」即可接着跑。以后会记住这个选择。尚无实例且没有旧选择时，托管会创建一个。 |
 | 实例中还没有官服游戏 | 启动器会从鹰角官网下载并安装 APK。在 MuMu 内完成首次资源下载、账号登录和验证，进入游戏首页后，在启动器中确认继续。 |
 
-默认使用现有理智刷 `1-7`，该关需已解锁代理指挥。临时只想跑一次，可以点「运行日常」。以后只想改时间，选好新时间后点「应用每日计划」即可。「保存配置」只写入本机设置。
+默认使用现有理智刷 `1-7`，该关需已解锁代理指挥。托管设好后，首页会显示「应用每日计划」，以后改时间只需选好时间并点它，当时不会额外跑一次日常。「高级设置与日志」里可以手动选择安装目录、切换实例、单次运行或查看详细日志。「保存配置」只写入本机设置。
 
 空闲时点 **×** 即可退出。检测、下载或日常执行期间点 **×**，可以选择停止当前操作并退出，或留在窗口继续执行。计划任务由 Windows 独立管理，关闭启动器后仍会按已设置的时间执行。
 
@@ -126,7 +126,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\build-release.
 
 ## Code signing policy
 
-v0.4.0 的 Windows 安装程序尚未签名。项目正在准备 SignPath Foundation 的免费开源签名申请。拟签名的文件是本项目编译的启动器和安装程序。计划由维护者 JohnSmith-dink 审查发布代码、核对公开提交与构建产物，并逐次批准签名。[Windows 发布记录](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases) · [SignPath Foundation 的签名条件](https://signpath.org/terms)
+v0.5.0 的 Windows 安装程序尚未签名。项目已提交 SignPath Foundation 免费开源签名申请，正在等待审核。拟签名的文件是本项目编译的启动器和安装程序。计划由维护者 JohnSmith-dink 审查发布代码、核对公开提交与构建产物，并逐次批准签名。[Windows 发布记录](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases) · [SignPath Foundation 的签名条件](https://signpath.org/terms)
 
 ## 隐私与联网
 

@@ -4,14 +4,17 @@ import argparse
 from contextlib import contextmanager, redirect_stdout
 import hashlib
 import io
+from itertools import chain
 import json
 import os
 from pathlib import Path
+from queue import Empty, Queue
 import re
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -27,6 +30,7 @@ MUMU_PUBLISHER = "NetEase (Hangzhou) Network Co., Ltd"
 MAA_FILES = ("MAA.exe", "MaaCore.dll", "Python/asst/asst.py", "resource/version.json")
 MUMU_FILES = ("mumu-cli.exe", "adb.exe")
 INSTANCE_RETRY_SECONDS = 120
+MUMU_WAIT_SECONDS = 20 * 60
 
 
 def progress(message):
@@ -49,9 +53,12 @@ def powershell(script, *, env=None, timeout=30):
     return result.stdout.strip()
 
 
-def discovery_paths(script):
+def discovery_paths(script, deadline=None):
+    timeout = 30 if deadline is None else min(30, deadline - time.monotonic())
+    if timeout <= 0:
+        return []
     try:
-        return powershell(script).splitlines()
+        return powershell(script, timeout=timeout).splitlines()
     except (OSError, subprocess.TimeoutExpired, RuntimeError):
         return []
 
@@ -137,28 +144,43 @@ def install_folder(path, kind):
         return None
 
 
-def list_instances(directory):
+def list_instances(directory, *, timeout=60):
     result = subprocess.run([directory / "mumu-cli.exe", "info", "-v", "all"],
                             capture_output=True, encoding="utf-8", errors="replace",
-                            timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
+                            timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW)
     if result.returncode:
         raise RuntimeError("已找到 MuMu，但查询实例失败：" + (result.stderr or result.stdout).strip()[-400:])
+
+    def unique_keys(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("实例列表包含重复字段或编号")
+        return obj
+
     try:
-        data = json.loads(result.stdout.lstrip("\ufeff"))
+        data = json.loads(result.stdout.lstrip("\ufeff"), object_pairs_hook=unique_keys)
         if not isinstance(data, dict) or any(not isinstance(v, dict) for v in data.values()):
             raise ValueError("无效的实例列表")
-        instances = []
+        instances = {}
         for key, device in data.items():
-            if device.get("error_code") or device.get("errcode"):
+            if (key.lower() in {"error", "errors", "error_code", "errcode", "error_msg", "errmsg"}
+                    or any(device.get(code) not in (None, 0, "0") for code in ("error_code", "errcode"))):
                 raise ValueError(f"读取实例 {key} 失败")
-            index = int(device.get("index", key))
-            instances.append({"index": index, "name": str(device.get("name") or f"MuMu {index}")})
-        return sorted(instances, key=lambda row: row["index"])
+            if not any(field in device for field in ("index", "name", "is_process_started", "is_android_started")):
+                raise ValueError(f"实例 {key} 缺少状态或身份信息")
+            raw_index = device.get("index", key)
+            if not re.fullmatch(r"[0-9]+", str(raw_index)):
+                raise ValueError(f"无效的实例编号：{raw_index}")
+            index = int(raw_index)
+            if index in instances:
+                raise ValueError(f"重复的实例编号：{index}")
+            instances[index] = {"index": index, "name": str(device.get("name") or f"MuMu {index}")}
+        return [instances[index] for index in sorted(instances)]
     except (ValueError, TypeError) as exc:
         raise RuntimeError(f"MuMu 实例列表格式异常：{exc}") from exc
 
 
-def installation_paths():
+def installation_paths(deadline=None):
     yield from saved_paths(CONFIG_FILE)
     yield from saved_paths(STATE_DIR / "config.local.json")
     yield STATE_DIR / "components" / "MAA"
@@ -174,11 +196,11 @@ def installation_paths():
             }
         } catch { }
         exit 0
-    """)
+    """, deadline)
     for workdir in workdirs:
         yield from saved_paths(Path(workdir) / "config.local.json")
     yield from discovery_paths("(Get-Process -Name MAA,MuMuNxMain,MuMuNxService,MuMuManager "
-                               "-ErrorAction SilentlyContinue).Path; exit 0")
+                               "-ErrorAction SilentlyContinue).Path; exit 0", deadline)
     yield from registry_paths()
     yield from discovery_paths("""
         $ws = New-Object -ComObject WScript.Shell
@@ -191,7 +213,7 @@ def installation_paths():
                 ForEach-Object { $ws.CreateShortcut($_.FullName).TargetPath }
         }
         exit 0
-    """)
+    """, deadline)
     yield from common_paths()
 
 
@@ -219,6 +241,85 @@ def detect(maa=None, mumu=None):
     found = find_installations(maa=maa, mumu=mumu)
     return {"maa_dir": str(found.get("maa", "")), "mumu_dir": str(found.get("mumu", "")),
             "instances": list_instances(found["mumu"]) if "mumu" in found else []}
+
+
+def mumu_install_status(mumu, deadline):
+    next_scan = 0
+    known = {}
+    previously_empty = set()
+    while time.monotonic() < deadline:
+        # Reread a known CLI while its services initialize. Search for new paths
+        # less often, including a custom install chosen in the vendor's wizard.
+        scan = time.monotonic() >= next_scan
+        paths = chain((mumu,), tuple(known), installation_paths(deadline) if scan else ())
+        attempted = set()
+        empty = set()
+        try:
+            for path in paths:
+                if time.monotonic() >= deadline:
+                    break
+                directory = install_folder(path, "mumu")
+                if not directory or directory in attempted:
+                    continue
+                known[directory] = None
+                attempted.add(directory)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                try:
+                    instances = list_instances(directory, timeout=min(10, remaining))
+                    if instances or directory in previously_empty:
+                        yield {"mumu_dir": str(directory), "instances": instances}
+                        return
+                    # The vendor's installer may still be creating its first device.
+                    empty.add(directory)
+                except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                    yield str(exc)
+        except OSError as exc:
+            # Installation can change a registry entry or shortcut during discovery.
+            yield str(exc)
+        previously_empty = empty
+        if scan:
+            next_scan = time.monotonic() + 30
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(3, remaining))
+
+
+def wait_mumu(mumu=None, timeout=MUMU_WAIT_SECONDS):
+    if timeout <= 0:
+        raise ValueError("等待秒数必须大于零。")
+    deadline = time.monotonic() + timeout
+    updates = Queue()
+
+    def probe():
+        try:
+            for status in mumu_install_status(mumu, deadline):
+                updates.put(status)
+        except Exception as exc:
+            updates.put(exc)
+        finally:
+            updates.put(None)
+
+    # A shortcut on a disconnected drive or Windows filesystem query can block
+    # outside Python's subprocess timeout. Keep the CLI deadline independent.
+    progress("正在等待 MuMu 安装并读取安卓实例…")
+    threading.Thread(target=probe, daemon=True).start()
+    last_error = ""
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            status = updates.get(timeout=min(1, remaining))
+        except Empty:
+            continue
+        if status is None:
+            break
+        if isinstance(status, Exception):
+            raise status
+        if isinstance(status, dict):
+            return status
+        last_error = status
+    detail = f" 最近一次查询：{last_error}" if last_error else ""
+    raise TimeoutError("等待 MuMu 安装就绪超时。请检查官方安装窗口，完成安装后再次点击一键托管。" + detail)
 
 
 @contextmanager
@@ -455,6 +556,9 @@ def main():
     managed.add_argument("--maa", help="已选择的 MAA 安装目录")
     instance = commands.add_parser("ensure-instance")
     instance.add_argument("--mumu", required=True)
+    wait = commands.add_parser("wait-mumu")
+    wait.add_argument("--mumu", help="优先检查的 MuMu 安装目录")
+    wait.add_argument("--timeout", type=int, default=MUMU_WAIT_SECONDS, help="最长等待秒数")
     commands.add_parser("download-mumu")
     args = parser.parse_args()
     try:
@@ -464,6 +568,8 @@ def main():
             result = ensure_maa(args.maa)
         elif args.command == "ensure-instance":
             result = ensure_instance(args.mumu)
+        elif args.command == "wait-mumu":
+            result = wait_mumu(args.mumu, args.timeout)
         elif args.command == "download-maa":
             result = download_maa(args.dest)
         else:
@@ -471,6 +577,9 @@ def main():
     except Exception as exc:
         print(json.dumps({"error": str(exc) or type(exc).__name__}, ensure_ascii=False), flush=True)
         return 1
+    except KeyboardInterrupt:
+        print(json.dumps({"error": "操作已取消。"}, ensure_ascii=False), flush=True)
+        return 130
     print(json.dumps(result, ensure_ascii=False), flush=True)
     return 0
 

@@ -1,8 +1,11 @@
 #requires -Version 5.1
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Gui','Scheduled','OpenWhenReady')][string] $Mode,
-    [Parameter(Mandatory)][ValidateRange(1,2147483647)][int] $ParentId
+    [Parameter(Mandatory)][ValidateSet('Gui','Scheduled','OpenWhenReady','ResumeLogin')][string] $Mode,
+    [Parameter(Mandatory)][ValidateRange(1,2147483647)][int] $ParentId,
+    [string] $GameDay,
+    [string] $Instance,
+    [string] $Ticket
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,6 +14,16 @@ $marker = Join-Path $installDir '.installed'
 $launcher = Join-Path $installDir 'MaaAutomatesDailies.exe'
 $bin = Join-Path $installDir 'runtime'
 $state = Join-Path $env:LOCALAPPDATA 'MAA-Daily\launcher-updates'
+
+if ($Mode -eq 'ResumeLogin') {
+    $day = [datetime]::MinValue
+    if ($GameDay -cnotmatch '\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z' -or
+        ![datetime]::TryParseExact($GameDay, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture,
+                                  [Globalization.DateTimeStyles]::None, [ref]$day) -or
+        $Instance -cnotmatch '\A(?:0|[1-9][0-9]{0,8})\z' -or $Ticket -cnotmatch '\A[0-9a-f]{32}\z') {
+        throw 'Invalid login notification arguments.'
+    }
+}
 
 function Get-ProductVersion([string] $Path) {
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
@@ -85,13 +98,27 @@ try {
     } catch { if ($parent) { $parent.Dispose(); $parent = $null } }
 
     [void][IO.Directory]::CreateDirectory($state)
-    if ($Mode -eq 'OpenWhenReady') {
+    if ($Mode -in 'OpenWhenReady','ResumeLogin') {
         if ($parent -and !$parent.WaitForExit(15000)) { return }
         $wait = [Diagnostics.Stopwatch]::StartNew()
         while ($wait.Elapsed.TotalMinutes -lt 5) {
             try { $lease = [IO.File]::Open($marker, 'Open', 'Read', 'Read') }
             catch [IO.IOException] { Start-Sleep -Milliseconds 500; continue }
-            Open-Launcher
+            if ($Mode -eq 'ResumeLogin') {
+                # The URI never reaches a shell or the worker. Hold the shared
+                # install marker until this worker exits, including its startup.
+                $start = [Diagnostics.ProcessStartInfo]::new()
+                $start.FileName = Join-Path $bin 'pythonw.exe'
+                $start.WorkingDirectory = $PSScriptRoot
+                $start.Arguments = '-B -X utf8 "run_daily.py" --resume-login ' + $GameDay + ' ' + $Instance + ' ' + $Ticket
+                $start.UseShellExecute = $false
+                $start.CreateNoWindow = $true
+                $start.EnvironmentVariables.Remove('MAA_LAUNCHER_GUI')
+                $child = [Diagnostics.Process]::Start($start)
+                try { $child.WaitForExit() } finally { $child.Dispose() }
+            } else {
+                Open-Launcher
+            }
             return
         }
         Write-UpdateLog 'Timed out waiting for the installation to reopen.'

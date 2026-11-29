@@ -48,6 +48,9 @@ Root: HKCU; Subkey: "Software\Classes\AppUserModelId\MaaAutomatesDailies.Launche
 Root: HKCU; Subkey: "Software\Classes\maaautomatesdailies"; ValueType: string; ValueData: "URL:MaaAutomatesDailies"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\maaautomatesdailies"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\maaautomatesdailies\shell\open\command"; ValueType: string; ValueData: """{app}\{#Product}.exe"" --from-notification"
+Root: HKCU; Subkey: "Software\Classes\maaautomatesdailies-login"; ValueType: string; ValueData: "URL:MaaAutomatesDailies login"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\maaautomatesdailies-login"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\maaautomatesdailies-login\shell\open\command"; ValueType: string; ValueData: """{app}\{#Product}.exe"" --resume-notification ""%1"""
 
 [Run]
 Filename: "{app}\{#Product}.exe"; WorkingDir: "{app}"; Flags: nowait skipifsilent

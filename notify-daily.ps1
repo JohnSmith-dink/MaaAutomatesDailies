@@ -4,7 +4,9 @@ param(
     [Parameter(Mandatory)][ValidateSet('Login','Failure','Clear')][string] $Kind,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z')][string] $GameDay,
     [Parameter(Mandatory)][ValidatePattern('\A(?:[0-9]+|unconfigured)\z')][string] $Instance,
-    [ValidateSet('Config','Maa','Emulator','Game','StartUp','Tasks','Resources','Shutdown',
+    [string] $Ticket,
+    [switch] $FallbackShown,
+    [ValidateSet('Config','Maa','Emulator','Game','Home','StartUp','Tasks','Resources','Shutdown',
                  'Fight','Recruit','Infrast','Mall','Award','Visit')][string] $Stage = 'Tasks'
 )
 
@@ -27,9 +29,35 @@ if ($Kind -eq 'Clear') {
     [Windows.UI.Notifications.ToastNotificationManager]::History.RemoveGroup($group, $appId)
     return
 }
+$launch = 'maaautomatesdailies:open'
+$expires = [DateTimeOffset]::Now.AddDays(1)
+$manualFallback = $false
 if ($Kind -eq 'Login') {
     $title = '明日方舟日常需要登录'
     $body = '请在 MuMu 中登录明日方舟并进入游戏首页，然后在启动器中点击「运行日常」。'
+    if ($Ticket) {
+        $day = [datetime]::MinValue
+        if ($Ticket -cnotmatch '\A[0-9a-f]{32}\z' -or $Instance -cnotmatch '\A(?:0|[1-9][0-9]{0,8})\z' -or
+            ![datetime]::TryParseExact($GameDay, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture,
+                                      [Globalization.DateTimeStyles]::None, [ref]$day)) {
+            throw 'Invalid login notification ticket or target.'
+        }
+        # The game day labelled by GameDay ends the following day at 04:00 UTC+8.
+        $expires = [DateTimeOffset]::new($day.AddDays(1).AddHours(4), [TimeSpan]::FromHours(8))
+        $loginRoute = Get-Item -LiteralPath 'HKCU:\Software\Classes\maaautomatesdailies-login\shell\open\command' -ErrorAction SilentlyContinue
+        if ($loginRoute -and $loginRoute.GetValue('') -ieq ('"{0}" --resume-notification "%1"' -f $launcher)) {
+            $launch = "maaautomatesdailies-login:resume/$GameDay/$Instance/$Ticket"
+            if ($Stage -eq 'Home') {
+                $title = '仍在等待明日方舟首页'
+                $body = "点击可再次打开 MuMu 实例 $Instance，继续等候 30 分钟。已登录时请收起公告，或切换到日间主题。"
+            } else {
+                $body = "点击打开 MuMu 实例 $Instance。在游戏里完成登录或验证，收起公告并停在首页，日常会自动继续。"
+            }
+        } else {
+            if ($FallbackShown) { exit 4 }
+            $manualFallback = $true
+        }
+    }
 } else {
     $title = if ($Stage -eq 'Shutdown') { '模拟器未能正常关闭' } else { '明日方舟日常未完成' }
     $body = switch ($Stage) {
@@ -37,6 +65,7 @@ if ($Kind -eq 'Login') {
         Maa       { 'MAA 更新或准备失败。请检查网络连接，并确认 MAA 已结束其他任务。' }
         Emulator  { '无法启动或连接 MuMu。请确认所选实例能正常开机。' }
         Game      { '无法安装或更新明日方舟。请检查模拟器的网络和存储空间。' }
+        Home      { '无法识别游戏首页。请检查 MAA 资源，切换到游戏的日间主题后，可从启动器继续日常。' }
         StartUp   { '未进入游戏首页。请在 MuMu 中检查登录、维护公告和资源下载进度。' }
         Tasks     { 'MAA 未能跑完任务。请在 MuMu 中确认游戏画面，再从启动器重试。' }
         Resources { '未能确认游戏资源版本。请在 MuMu 中完成资源下载，再回到游戏首页。' }
@@ -64,13 +93,15 @@ if ($null -ne $setting -and $setting -ne 'Enabled') {
     exit 2
 }
 $xml = [Windows.Data.Xml.Dom.XmlDocument]::new()
-$xml.LoadXml('<toast activationType="protocol" launch="maaautomatesdailies:open"><visual><binding template="ToastGeneric"><text/><text/></binding></visual></toast>')
+$xml.LoadXml('<toast activationType="protocol"><visual><binding template="ToastGeneric"><text/><text/></binding></visual></toast>')
+$xml.DocumentElement.SetAttribute('launch', $launch)
 $lines = $xml.GetElementsByTagName('text')
 [void]$lines.Item(0).AppendChild($xml.CreateTextNode($title))
 [void]$lines.Item(1).AppendChild($xml.CreateTextNode($body))
 $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
 $toast.Group = $group
 $toast.Tag = if ($Kind -eq 'Login') { 'Login' } else { 'Fail-' + $Stage }
-$toast.ExpirationTime = [DateTimeOffset]::Now.AddDays(1)
+$toast.ExpirationTime = $expires
 $notifier.Show($toast)
 if ($null -eq $setting -and $notifier.get_Setting() -ne 'Enabled') { exit 2 }
+if ($manualFallback) { exit 4 }

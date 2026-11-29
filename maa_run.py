@@ -187,6 +187,9 @@ def run(args, parent_lost=None):
     check_parent(parent_lost)
     folder = args.maa_dir.resolve(strict=True)
     profile_bytes = args.tasks.read_bytes()
+    profile_digest = hashlib.sha256(profile_bytes).hexdigest()
+    if args.expected_profile_sha256 and profile_digest != args.expected_profile_sha256:
+        raise ValueError("Daily profile changed after the login reminder was issued.")
     tasks = json.loads(profile_bytes.decode("utf-8-sig"))
     if not tasks or next(iter(tasks)) != "StartUp" or not all(
             isinstance(value, dict) for value in tasks.values()):
@@ -194,7 +197,7 @@ def run(args, parent_lost=None):
     tasks["StartUp"].update(client_type=args.client_type, start_game_enabled=True)
     if "Fight" in tasks:
         tasks["Fight"]["client_type"] = args.client_type
-    identity = [args.serial, args.client_type, hashlib.sha256(profile_bytes).hexdigest()]
+    identity = [args.serial, args.client_type, profile_digest]
     completed = set()
     queue_complete = False
     if not args.check and args.checkpoint and args.checkpoint.exists():
@@ -329,6 +332,7 @@ def main():
     parser.add_argument("--adb", type=Path)
     parser.add_argument("--serial", default="")
     parser.add_argument("--tasks", type=Path, default=PROFILE)
+    parser.add_argument("--expected-profile-sha256", help=argparse.SUPPRESS)
     parser.add_argument("--client-type", choices=["Official", "Bilibili"], default="Official")
     parser.add_argument("--checkpoint", type=Path, help="Per-game-day progress file for this device")
     parser.add_argument("--core-log-dir", type=Path,

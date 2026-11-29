@@ -33,6 +33,7 @@ if __name__ == "__main__":
 import argparse
 import contextlib
 from datetime import datetime, timedelta, timezone
+import hashlib
 import ipaddress
 import json
 import logging
@@ -41,14 +42,17 @@ import subprocess
 import time
 
 from game_update import PACKAGE, ResourceDownloadInProgress, adb_command, ensure_game, verify_resources
-from daily_notifications import DailyAttempt, clear_resolved, notify_once
-from maa_config import STATE_DIR, load_config
+from daily_notifications import DailyAttempt, clear_resolved, notification_folder, notify_once
+from login_ticket import issue_ticket, valid_ticket
+from maa_config import STATE_DIR, Settings, load_config
+from maa_run import needs_official_login
 from maa_update import core_version, ensure_idle
 
 
 STATE = STATE_DIR
 CST = timezone(timedelta(hours=8))
 LOG = logging.getLogger("maa.daily")
+LOGIN_WAIT_SECONDS = 30 * 60
 
 
 def game_day():
@@ -63,22 +67,34 @@ class LoginRequired(Exception):
     pass
 
 
+class InactiveLoginReminder(Exception):
+    pass
+
+
 @contextlib.contextmanager
-def single_run():
+def file_lock(path, wait_while=None):
     import msvcrt
 
     # Windows releases this file lock even if the process exits unexpectedly.
-    with (STATE / "run.lock").open("a+b") as lock:
+    with path.open("a+b") as lock:
         lock.seek(0)
-        try:
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError as exc:
-            raise AlreadyRunning("Another MAA daily run is already active.") from exc
+        while True:
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError as exc:
+                if wait_while is None or not wait_while():
+                    raise AlreadyRunning("Another MAA daily run is already active.") from exc
+                time.sleep(1)
         try:
             yield
         finally:
             lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def single_run():
+    return file_lock(STATE / "run.lock")
 
 
 def output(command, timeout=30):
@@ -164,9 +180,7 @@ def run_module(script, arguments, attempt=None):
             raise RuntimeError(f"{script} exited {runner.returncode}. See the output above.")
 
 
-def open_game(adb, serial):
-    # MaaCore checks the screen shape during connect(). The Android launcher can
-    # still be in portrait on a cold boot, before the StartUp task gets a turn.
+def bring_game_to_front(adb, serial):
     launcher = adb_command(adb, serial, "shell", "cmd", "package", "resolve-activity", "--brief",
                            "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", PACKAGE)
     activity = launcher.strip().splitlines()[-1]
@@ -178,6 +192,12 @@ def open_game(adb, serial):
                             "-c", "android.intent.category.LAUNCHER", "-n", activity)
         if "Error" in reply or "Exception" in reply:
             raise RuntimeError(f"Android could not open Arknights: {reply.strip()}")
+
+
+def open_game(adb, serial):
+    bring_game_to_front(adb, serial)
+    # MaaCore checks the screen shape during connect(). Account verification can
+    # be portrait, so only the daily runner requires landscape before proceeding.
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         display = adb_command(adb, serial, "shell", "dumpsys", "window", "displays")
@@ -186,9 +206,13 @@ def open_game(adb, serial):
             width, height = map(int, match.groups())
             if width > height:
                 if width * 9 != height * 16 or height < 720:
+                    if needs_official_login(adb, serial):
+                        raise LoginRequired("请在 MuMu 中完成账号登录或验证。")
                     raise RuntimeError(f"MuMu game screen is {width}x{height}. Set the instance to 1920x1080 for MAA.")
                 return
         time.sleep(2)
+    if needs_official_login(adb, serial):
+        raise LoginRequired("请在 MuMu 中完成账号登录或验证。")
     raise RuntimeError("Arknights did not switch to landscape within 90 seconds.")
 
 
@@ -258,10 +282,11 @@ def finish_shutdown(marker, result, settings):
     LOG.info("MAA worker exited and MuMu instance %s is off.", settings.instance)
 
 
-def run(check, attempt=None):
+def run(check, attempt=None, *, profile_digest=None):
     if attempt is None:
         attempt = DailyAttempt(game_day())
-    settings = load_config()
+    settings = attempt.settings or load_config()
+    attempt.settings = settings
     attempt.instance = settings.instance
     day = attempt.day
     folder = STATE / "runs" / f"mumu-{settings.instance}" / day
@@ -286,7 +311,7 @@ def run(check, attempt=None):
     if game["action"] == "install_required":
         LOG.info("当前实例尚未安装明日方舟官服，运行日常时将从鹰角官网下载。")
     if game["action"] == "installed":
-        open_game(adb, serial)
+        bring_game_to_front(adb, serial)
         raise LoginRequired("明日方舟官服已安装。请在 MuMu 中完成首次资源下载和账号登录，进入游戏首页后继续。")
     checkpoint = folder / "tasks.json"
     if not check:
@@ -308,6 +333,10 @@ def run(check, attempt=None):
         open_game(adb, serial)
     args = ["--maa-dir", settings.maa_dir, "--adb", adb, "--serial", serial,
             "--client-type", "Official", "--checkpoint", checkpoint, "--parent-pid", str(os.getpid())]
+    if profile_digest is not None:
+        if game_day() != day:
+            raise InactiveLoginReminder("The game day ended before the daily queue resumed.")
+        args += ["--expected-profile-sha256", profile_digest]
     attempt.stage = "Tasks"
     run_module("maa_run.py", args + (["--check"] if check else []), attempt)
     if not check:
@@ -323,6 +352,91 @@ def run(check, attempt=None):
         attempt.stage = "Shutdown"
         finish_shutdown(marker, result, settings)
         LOG.info("Daily routine completed for %s.", day)
+
+
+def reminder_settings(day, instance, token):
+    # Validate all external fields before deriving a filesystem path. The
+    # selected instance in the GUI may have changed since the alert was sent.
+    if (day != game_day() or not re.fullmatch(r"0|[1-9][0-9]{0,8}", instance)
+            or not re.fullmatch(r"[a-f0-9]{32}", token)):
+        return None
+    try:
+        config = load_config()
+    except (OSError, ValueError):
+        return None
+    settings = Settings(config.maa_dir, config.mumu_dir, instance)
+    folder = STATE / "runs" / ("mumu-" + instance) / day
+    if (folder / "success.json").exists() or not valid_ticket(STATE, day, settings, token):
+        return None
+    return settings
+
+
+@contextlib.contextmanager
+def resume_lease(reminder):
+    day, instance, _ = reminder
+
+    def still_pending():
+        return reminder_settings(*reminder) is not None
+
+    if not still_pending():
+        raise InactiveLoginReminder("The login reminder expired or has already been resolved.")
+    folder = notification_folder(STATE, DailyAttempt(day, instance))
+    # Only one click waits for the active daily runner to release its lock.
+    with file_lock(folder / "resume.lock"), file_lock(STATE / "run.lock", still_pending):
+        if not still_pending():
+            raise InactiveLoginReminder("The login reminder was resolved while another run finished.")
+        yield
+
+
+def probe_home(settings, adb, serial):
+    # Unload the template matcher and its MAA DLLs before the updater or daily
+    # worker needs the installation. No screenshots leave the probe process.
+    command = [Path(sys.executable).with_name("python.exe"), "-B", "-X", "utf8",
+               ROOT / "home_screen.py", "--maa-dir", settings.maa_dir, "--adb", adb, "--serial", serial]
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, timeout=25, text=True, encoding="utf-8",
+                                errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        return False
+    if result.returncode not in (0, 1):
+        raise RuntimeError("Could not check the Arknights home screen: " + result.stderr.strip()[-300:])
+    return result.returncode == 0
+
+
+def resume_login(attempt, reminder):
+    settings = reminder_settings(*reminder)
+    if settings is None:
+        raise InactiveLoginReminder("The login reminder is no longer current.")
+    attempt.settings, attempt.instance = settings, settings.instance
+    # Windows dismisses a clicked toast. Re-arm delivery if the PC is restarted
+    # while waiting, or if the user needs another 30-minute login window.
+    marker = notification_folder(STATE, attempt) / "login.sent"
+    marker.write_text("", encoding="ascii")
+    attempt.stage = "Emulator"
+    adb, serial = start_emulator(settings)
+    mumu_command(settings.mumu_dir, "control", "-v", settings.instance, "show_window")
+    attempt.stage = "Game"
+    bring_game_to_front(adb, serial)
+    attempt.stage = "Home"
+    LOG.info("Waiting for the Arknights home screen on MuMu instance %s.", settings.instance)
+    deadline = time.monotonic() + LOGIN_WAIT_SECONDS
+    consecutive = 0
+    while time.monotonic() < deadline:
+        if reminder_settings(*reminder) != settings:
+            raise InactiveLoginReminder("The login reminder expired while waiting for the home screen.")
+        consecutive = consecutive + 1 if probe_home(settings, adb, serial) else 0
+        if time.monotonic() >= deadline:
+            break
+        if consecutive == 2:
+            digest = hashlib.sha256((ROOT / "daily_tasks.json").read_bytes()).hexdigest()
+            if reminder_settings(*reminder) != settings:
+                raise InactiveLoginReminder("The login reminder expired before the daily routine resumed.")
+            LOG.info("Confirmed the home screen. Resuming the daily queue for %s.", attempt.day)
+            run(False, attempt, profile_digest=digest)
+            return
+        time.sleep(min(4, max(0, deadline - time.monotonic())))
+    raise LoginRequired("等待游戏首页超时。点新的登录提醒可继续等待。")
 
 
 def dispatch_launcher_update():
@@ -350,30 +464,50 @@ def configure_logging(day):
 
 def main(*, installed=False):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Check versions and task setup without playing.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="Check versions and task setup without playing.")
+    mode.add_argument("--resume-login", nargs=3, metavar=("GAME_DAY", "INSTANCE", "TICKET"),
+                      help=argparse.SUPPRESS)
     args = parser.parse_args()
     attempt = DailyAttempt(game_day())
     check_launcher = False
     try:
         configure_logging(attempt.day)
-        with single_run():
-            check_launcher = (installed and not args.check and Path(sys.executable).name.lower() == "pythonw.exe"
+        with (resume_lease(args.resume_login) if args.resume_login else single_run()):
+            check_launcher = (installed and not args.check and not args.resume_login
+                              and Path(sys.executable).name.lower() == "pythonw.exe"
                               and os.environ.get("MAA_LAUNCHER_GUI") != "1")
             try:
-                run(args.check, attempt)
+                if args.resume_login:
+                    resume_login(attempt, args.resume_login)
+                else:
+                    run(args.check, attempt)
+            except InactiveLoginReminder:
+                raise
             except Exception as exc:
                 login = isinstance(exc, LoginRequired)
                 if login:
+                    if args.resume_login and reminder_settings(*args.resume_login) != attempt.settings:
+                        raise InactiveLoginReminder("The original login request expired.") from exc
                     LOG.info("%s", exc)
                 else:
                     LOG.exception("Daily run failed during %s.", attempt.stage)
                 if not args.check:
-                    notify_once(STATE, attempt, "Login" if login else "Failure")
+                    ticket = None
+                    if installed and login and attempt.settings is not None:
+                        try:
+                            ticket = issue_ticket(STATE, attempt.day, attempt.settings)
+                        except (OSError, ValueError) as issue_error:
+                            LOG.warning("Could not prepare login recovery: %s", issue_error)
+                    notify_once(STATE, attempt, "Login" if login else "Failure", ticket)
                 return 3 if login else 1
             if not args.check:
                 clear_resolved(STATE, attempt)
                 if attempt.instance != "unconfigured":
                     clear_resolved(STATE, DailyAttempt(attempt.day))
+    except InactiveLoginReminder as exc:
+        LOG.info("%s", exc)
+        return 0
     except AlreadyRunning as exc:
         LOG.warning("%s", exc)
         return 2

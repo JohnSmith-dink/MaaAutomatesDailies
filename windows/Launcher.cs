@@ -10,6 +10,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -18,7 +19,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.7.0.0")]
+[assembly: AssemblyVersion("0.8.0.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -30,6 +31,11 @@ namespace MaaAutomatesDailies
         [STAThread]
         private static void Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "--resume-notification")
+            {
+                if (args.Length == 2) ResumeNotification(args[1]);
+                return;
+            }
             SetProcessDPIAware();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -73,6 +79,21 @@ namespace MaaAutomatesDailies
         {
             try { using (Process.Start(UpdateCommand("OpenWhenReady"))) { } }
             catch (Win32Exception launchError) { Trace.WriteLine(launchError); }
+        }
+
+        private static void ResumeNotification(string uri)
+        {
+            const string pattern = @"\Amaaautomatesdailies-login:resume/([0-9]{4}-[0-9]{2}-[0-9]{2})/(0|[1-9][0-9]{0,8})/([0-9a-f]{32})\z";
+            Match match = Regex.Match(uri, pattern, RegexOptions.CultureInvariant);
+            DateTime day;
+            if (!match.Success || !DateTime.TryParseExact(match.Groups[1].Value, "yyyy-MM-dd",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out day)) return;
+            if (!File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".installed"))) return;
+            var info = UpdateCommand("ResumeLogin");
+            info.Arguments += " -GameDay " + match.Groups[1].Value + " -Instance " + match.Groups[2].Value +
+                " -Ticket " + match.Groups[3].Value;
+            try { using (Process.Start(info)) { } }
+            catch (Win32Exception ex) { Trace.WriteLine(ex.Message); }
         }
 
         internal static ProcessStartInfo UpdateCommand(string mode)
@@ -212,8 +233,11 @@ namespace MaaAutomatesDailies
         private DateTime lastInputUtc, nextUpdateUtc;
         private string[] savedSettings;
 
+        private readonly bool installed;
+
         public Launcher(bool installed)
         {
+            this.installed = installed;
             SuspendLayout();
             Font = new Font("Microsoft YaHei UI", 9F);
             ForeColor = ink;
@@ -789,6 +813,8 @@ namespace MaaAutomatesDailies
                     if (ex.ExitCode == 2) return "每日计划已生效，已有日常正在运行。";
                     if (ex.ExitCode == 3)
                     {
+                        if (installed)
+                            return "每日计划已生效。点击 Windows 登录通知，在 MuMu 中登录并进入游戏首页后会自动继续。也可从高级设置运行日常。";
                         if (!retriedLogin && MessageBox.Show(this, "每日计划已生效。请在 MuMu 中按游戏提示完成登录或账号验证，进入游戏首页后点“确定”继续本次日常。点“取消”可稍后从启动器运行日常。",
                             "等待游戏登录或验证", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
                         {

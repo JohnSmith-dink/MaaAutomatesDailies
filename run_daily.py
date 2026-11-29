@@ -1,0 +1,288 @@
+"""Update MAA and Arknights and run one daily routine on this Windows computer."""
+
+import argparse
+import contextlib
+from datetime import datetime, timedelta, timezone
+import ipaddress
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+from game_update import PACKAGE, ResourceDownloadInProgress, adb_command, ensure_game, verify_resources
+from maa_config import STATE_DIR, load_config
+from maa_update import core_version, ensure_idle
+
+
+ROOT = Path(__file__).resolve().parent
+STATE = STATE_DIR
+CST = timezone(timedelta(hours=8))
+LOG = logging.getLogger("maa.daily")
+
+
+def game_day():
+    return (datetime.now(CST) - timedelta(hours=4)).date().isoformat()
+
+
+class AlreadyRunning(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def single_run():
+    import msvcrt
+
+    # Windows releases this file lock even if the process exits unexpectedly.
+    with (STATE / "run.lock").open("a+b") as lock:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as exc:
+            raise AlreadyRunning("Another MAA daily run is already active.") from exc
+        try:
+            yield
+        finally:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def output(command, timeout=30):
+    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW)
+    if result.returncode:
+        message = (result.stderr or result.stdout).strip()[-1000:]
+        raise RuntimeError(f"{Path(command[0]).name} exited {result.returncode}: {message}")
+    return result.stdout.strip()
+
+
+def mumu_command(mumu_dir, *arguments):
+    response = json.loads(output([mumu_dir / "mumu-cli.exe", *arguments], timeout=90))
+    if response.get("errcode") or response.get("error_code"):
+        raise RuntimeError(f"MuMu returned an error: {response}")
+    return response
+
+
+def start_emulator(settings=None):
+    settings = settings or load_config()
+    instance = settings.instance
+
+    def info():
+        result = mumu_command(settings.mumu_dir, "info", "-v", instance)
+        if str(result.get("index")) != instance:
+            raise RuntimeError(f"MuMu instance {instance} was not found.")
+        if result.get("launch_err_code"):
+            raise RuntimeError(f"MuMu failed to start: {result.get('launch_err_msg')}")
+        return result
+
+    device = info()
+    if not device.get("is_process_started"):
+        LOG.info("Starting MuMu instance %s.", instance)
+        mumu_command(settings.mumu_dir, "control", "-v", instance, "launch")
+    adb = settings.mumu_dir / "adb.exe"
+    deadline = time.monotonic() + 300
+    last_error = "waiting for Android"
+    while time.monotonic() < deadline:
+        device = info()
+        if device.get("is_android_started") and device.get("adb_port"):
+            host = str(device.get("adb_host_ip", "127.0.0.1"))
+            if not ipaddress.ip_address(host).is_loopback:
+                raise RuntimeError(f"Expected local MuMu ADB address, got {host}.")
+            serial = f"{host}:{int(device['adb_port'])}"
+            try:
+                output([adb, "connect", serial], timeout=15)
+                if output([adb, "-s", serial, "shell", "getprop", "sys.boot_completed"], timeout=15) == "1":
+                    LOG.info("MuMu instance %s is ready at %s.", instance, serial)
+                    return adb, serial
+            except (RuntimeError, subprocess.TimeoutExpired) as exc:
+                last_error = str(exc)
+        time.sleep(3)
+    raise RuntimeError(f"MuMu did not finish booting within five minutes ({last_error}).")
+
+
+def run_module(script, arguments):
+    python = Path(sys.executable).with_name("python.exe")
+    command = [python, "-B", "-u", ROOT / script, *arguments]
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          encoding="utf-8", errors="replace", env=env, cwd=ROOT,
+                          creationflags=subprocess.CREATE_NO_WINDOW) as runner:
+        for line in runner.stdout:
+            LOG.info("%s", line.rstrip())
+        if runner.wait():
+            raise RuntimeError(f"{script} exited {runner.returncode}. See the output above.")
+
+
+def open_game(adb, serial):
+    # MaaCore checks the screen shape during connect(). The Android launcher can
+    # still be in portrait on a cold boot, before the StartUp task gets a turn.
+    launcher = adb_command(adb, serial, "shell", "cmd", "package", "resolve-activity", "--brief",
+                           "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", PACKAGE)
+    activity = launcher.strip().splitlines()[-1]
+    if not re.fullmatch(re.escape(PACKAGE) + r"/[\w.$]+", activity):
+        raise RuntimeError(f"Could not resolve the Arknights Android launcher: {activity}")
+    foreground = adb_command(adb, serial, "shell", "dumpsys", "activity", "activities")
+    if not re.search(r"topResumedActivity=[^\n]*" + re.escape(PACKAGE) + "/", foreground):
+        reply = adb_command(adb, serial, "shell", "am", "start", "-a", "android.intent.action.MAIN",
+                            "-c", "android.intent.category.LAUNCHER", "-n", activity)
+        if "Error" in reply or "Exception" in reply:
+            raise RuntimeError(f"Android could not open Arknights: {reply.strip()}")
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        display = adb_command(adb, serial, "shell", "dumpsys", "window", "displays")
+        match = re.search(r"\bcur=(\d+)x(\d+)", display)
+        if match:
+            width, height = map(int, match.groups())
+            if width > height:
+                if width * 9 != height * 16 or height < 720:
+                    raise RuntimeError(f"MuMu game screen is {width}x{height}. Set the instance to 1920x1080 for MAA.")
+                return
+        time.sleep(2)
+    raise RuntimeError("Arknights did not switch to landscape within 90 seconds.")
+
+
+def write_json(path, payload):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def launcher_running(mumu_dir):
+    # Query Windows directly: querying the MuMu CLI after closing its UI can
+    # start the launcher again on some versions.
+    paths = output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                    "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); "
+                    "(Get-Process -Name MuMuNxMain -ErrorAction SilentlyContinue).Path; exit 0"])
+    return any(Path(path) == mumu_dir / "MuMuNxMain.exe" for path in paths.splitlines())
+
+
+def shutdown_emulator(settings=None):
+    settings = settings or load_config()
+    mumu_dir = settings.mumu_dir
+    instance = settings.instance
+
+    def instances():
+        devices = mumu_command(mumu_dir, "info", "-v", "all")
+        if instance not in devices or any(
+            not isinstance(device, dict) or device.get("error_code")
+            or not isinstance(device.get("is_process_started"), bool)
+            or not isinstance(device.get("is_android_started"), bool)
+            for device in devices.values()
+        ):
+            raise RuntimeError("Could not verify the state of the MuMu instances before shutdown.")
+        return devices
+
+    def running(device):
+        return device["is_process_started"] or device["is_android_started"]
+
+    devices = instances()
+    if running(devices[instance]):
+        LOG.info("Shutting down MuMu instance %s.", instance)
+        mumu_command(mumu_dir, "control", "-v", instance, "shutdown")
+        deadline = time.monotonic() + 90
+        while running((devices := instances())[instance]):
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"MuMu instance {instance} did not shut down within 90 seconds.")
+            time.sleep(2)
+    if any(running(device) for device in devices.values()):
+        LOG.info("Another MuMu instance is active; keeping its launcher open.")
+        return "kept_for_other_instances"
+    if launcher_running(mumu_dir):
+        mumu_command(mumu_dir, "main", "close")
+        deadline = time.monotonic() + 30
+        while launcher_running(mumu_dir):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("The MuMu launcher did not close within 30 seconds.")
+            time.sleep(1)
+    return "closed"
+
+
+def finish_shutdown(marker, result, settings):
+    if result.get("shutdown_finished_at"):
+        return
+    # The worker hosting MaaCore has already exited when run_module returns.
+    result["mumu_launcher"] = shutdown_emulator(settings)
+    result["shutdown_finished_at"] = datetime.now(CST).isoformat()
+    write_json(marker, result)
+    LOG.info("MAA worker exited and MuMu instance %s is off.", settings.instance)
+
+
+def run(check):
+    settings = load_config()
+    day = game_day()
+    folder = STATE / "runs" / f"mumu-{settings.instance}" / day
+    folder.mkdir(parents=True, exist_ok=True)
+    marker = folder / "success.json"
+    if marker.exists() and not check:
+        LOG.info("The routine already completed for game day %s.", day)
+        finish_shutdown(marker, json.loads(marker.read_text(encoding="utf-8")), settings)
+        return
+    LOG.info("Checking the official MAA stable release and resources.")
+    run_module("maa_update.py", ["--install", settings.maa_dir] + (["--check"] if check else []))
+    if not check:
+        ensure_idle()
+    adb, serial = start_emulator(settings)
+    LOG.info("Checking the Hypergryph Android client.")
+    game = ensure_game(adb, serial, check_only=check, work_dir=STATE / "downloads")
+    LOG.info("Arknights client: %s", json.dumps(game, ensure_ascii=False))
+    checkpoint = folder / "tasks.json"
+    if not check:
+        try:
+            verify_resources(adb, serial, game["resource_version"])
+        except (RuntimeError, ValueError, KeyError) as exc:
+            # An old session left at the home screen needs to pass the game's
+            # update screen again. StartUp launches the game after this stop.
+            if isinstance(exc, ResourceDownloadInProgress):
+                LOG.info("Waiting for the current game resource download.")
+            else:
+                LOG.info("Reopening Arknights to refresh its resources (%s).", exc)
+                adb_command(adb, serial, "shell", "am", "force-stop", PACKAGE)
+            if checkpoint.is_file():
+                progress = json.loads(checkpoint.read_text(encoding="utf-8"))
+                progress["queue_complete"] = False
+                write_json(checkpoint, progress)
+        open_game(adb, serial)
+    args = ["--maa-dir", settings.maa_dir, "--adb", adb, "--serial", serial,
+            "--client-type", "Official", "--checkpoint", checkpoint, "--parent-pid", str(os.getpid())]
+    run_module("maa_run.py", args + (["--check"] if check else []))
+    if not check:
+        progress = json.loads(checkpoint.read_text(encoding="utf-8"))
+        if progress.get("queue_complete") is not True:
+            raise RuntimeError("MAA did not confirm completion of its daily task queue.")
+        game["active_resource_version"] = verify_resources(adb, serial, game["resource_version"])
+        result = {"finished_at": datetime.now(CST).isoformat(), "game_day": day,
+                  "maa": str(settings.maa_dir), "maa_version": core_version(settings.maa_dir),
+                  "completed": progress["completed"], "game": game}
+        write_json(marker, result)
+        finish_shutdown(marker, result, settings)
+        LOG.info("Daily routine completed for %s.", day)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Check versions and task setup without playing.")
+    args = parser.parse_args()
+    logs = STATE / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    log_path = logs / f"{game_day()}.log"
+    handlers = [logging.FileHandler(log_path, encoding="utf-8")]
+    if sys.stdout is not None:
+        handlers.append(logging.StreamHandler(sys.stdout))
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=handlers)
+    try:
+        with single_run():
+            run(args.check)
+    except AlreadyRunning as exc:
+        LOG.warning("%s", exc)
+        return 2
+    except Exception:
+        LOG.exception("Daily run failed. Log: %s", log_path)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

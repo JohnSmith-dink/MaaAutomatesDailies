@@ -1,0 +1,291 @@
+"""Run the daily profile with the official Python bindings shipped alongside MaaCore."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+from queue import Empty, Queue
+import sys
+import threading
+import time
+
+
+PROFILE = Path(__file__).with_name("daily_tasks.json")
+CONNECTION_ERRORS = {
+    "Disconnect", "ConnectFailed", "UnsupportedResolution", "ResolutionError",
+    "ResolutionChanged", "ScreencapFailed", "TouchModeNotAvailable",
+}
+
+
+def emit(message):
+    print(message, flush=True)
+
+
+def save_completed(path, identity, completed, queue_complete=False):
+    if path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({"identity": identity, "completed": sorted(completed),
+                                   "queue_complete": queue_complete}),
+                       encoding="utf-8")
+        os.replace(tmp, path)
+
+
+def hard_timeout():
+    # A synchronous native connect, stop or destructor can also hang.
+    try:
+        emit("MAA timeout. This run has been stopped.")
+    finally:
+        os._exit(124)
+
+
+class ParentStopped(RuntimeError):
+    pass
+
+
+def monitor_parent(pid):
+    """Hold the original Windows process object, not just its recyclable PID."""
+    import _winapi
+    import ctypes
+    from ctypes import wintypes
+
+    if pid <= 0 or pid != os.getppid():
+        raise ParentStopped("Daily runner is no longer the child of its scheduler")
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    get_times = kernel.GetProcessTimes
+    get_times.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    get_times.restype = wintypes.BOOL
+
+    def creation_time(handle):
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not get_times(handle, *(ctypes.byref(stamp) for stamp in times)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+
+    # PROCESS_QUERY_LIMITED_INFORMATION is required by GetProcessTimes.
+    try:
+        handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE | 0x1000, False, pid)
+    except OSError as exc:
+        raise ParentStopped("Cannot attach to the scheduler process") from exc
+    lost = threading.Event()
+
+    def wait():
+        try:
+            _winapi.WaitForSingleObject(handle, _winapi.INFINITE)
+        finally:
+            lost.set()
+            _winapi.CloseHandle(handle)
+            # Allow the task loop to stop MaaCore gracefully first. This also bounds
+            # cancellation while the DLL is stuck inside connect, stop or teardown.
+            time.sleep(2)
+            os._exit(125)
+
+    try:
+        if (_winapi.WaitForSingleObject(handle, 0) != _winapi.WAIT_TIMEOUT or
+                creation_time(handle) > creation_time(_winapi.GetCurrentProcess())):
+            raise ParentStopped("Scheduler exited before the daily runner initialized")
+        threading.Thread(target=wait, name="scheduler-monitor", daemon=True).start()
+    except BaseException:
+        _winapi.CloseHandle(handle)
+        raise
+    return lost
+
+
+def check_parent(lost):
+    if lost is not None and lost.is_set():
+        raise ParentStopped("Scheduler stopped; cancelling MaaCore")
+
+
+def fight_stop_reason(code, info):
+    # These paths terminate the Fight ProcessTask with MAA's successful Stop action.
+    # The normal insufficient-sanity exit and transient recognition retries are valid.
+    if info.get("taskchain") != "Fight" or info.get("subtask") != "ProcessTask":
+        return None
+    details = info.get("details")
+    if not isinstance(details, dict) or not isinstance(details.get("task"), str):
+        return None
+    task = details["task"].rsplit("@", 1)[-1]
+    if code == 20001:
+        if task == "FightMissionFailedAndStop":
+            return "auto-deploy repeatedly failed"
+        if task == "OfflineConfirmAfterBattle":
+            return "game went offline in battle"
+    if code == 20003 and info.get("what") == "ExceededLimit":
+        if task == "FightMissionFailed":
+            return "auto-deploy repeatedly failed"
+        if task in {"ClickCornerAfterPRTS", "ClickCorner"}:
+            return "could not recognize the battle result or return to the stage"
+    return None
+
+
+def run(args, parent_lost=None):
+    check_parent(parent_lost)
+    folder = args.maa_dir.resolve(strict=True)
+    profile_bytes = args.tasks.read_bytes()
+    tasks = json.loads(profile_bytes.decode("utf-8-sig"))
+    if not tasks or next(iter(tasks)) != "StartUp" or not all(
+            isinstance(value, dict) for value in tasks.values()):
+        raise ValueError("The profile must start with StartUp and contain task parameter objects")
+    tasks["StartUp"].update(client_type=args.client_type, start_game_enabled=True)
+    if "Fight" in tasks:
+        tasks["Fight"]["client_type"] = args.client_type
+    identity = [args.serial, args.client_type, hashlib.sha256(profile_bytes).hexdigest()]
+    completed = set()
+    queue_complete = False
+    if not args.check and args.checkpoint and args.checkpoint.exists():
+        previous = json.loads(args.checkpoint.read_text(encoding="utf-8"))
+        if previous["identity"] != identity:
+            raise ValueError("Checkpoint device or profile differs. Use a separate checkpoint.")
+        completed.update(previous["completed"])
+        queue_complete = previous.get("queue_complete") is True
+    pending = {name: value for name, value in tasks.items()
+               if name == "StartUp" or name not in completed}
+    if queue_complete and set(tasks).issubset(completed):
+        emit("All daily tasks are already complete for this checkpoint.")
+        return
+
+    # Follow the version of the bindings that belongs to the loaded DLL.
+    sys.path.insert(0, str(folder / "Python"))
+    os.chdir(folder)
+    from asst.asst import Asst
+    from asst.utils import InstanceOptionType
+
+    args.core_log_dir.mkdir(parents=True, exist_ok=True)
+    incremental = folder / "cache"
+    if not (incremental / "resource").is_dir():
+        incremental = None
+    if not Asst.load(path=folder, incremental_path=incremental, user_dir=args.core_log_dir):
+        raise RuntimeError("MaaCore could not load its resources")
+    events = Queue()
+
+    @Asst.CallBackType
+    def on_message(code, raw, _):
+        if code not in {0, 1, 2, 3, 10000, 10001, 10002, 10004, 20000, 20001, 20003}:
+            return
+        try:
+            info = (json.loads(raw) if raw else {}) or {}
+            if not isinstance(info, dict):
+                raise ValueError("Invalid callback payload")
+            if code in (20001, 20003):
+                reason = fight_stop_reason(code, info)
+                if reason:
+                    events.put((code, {"taskchain": "Fight", "why": reason}))
+                return
+            if code != 2 or info.get("what") in CONNECTION_ERRORS:
+                events.put((code, info))
+        except (ValueError, AttributeError, TypeError):
+            events.put((0, {"what": "Invalid native callback"}))
+
+    core = Asst(callback=on_message)
+    success = False
+    started = False
+    try:
+        if not core.set_instance_option(InstanceOptionType.touch_type, "minitouch"):
+            raise RuntimeError("MaaCore rejected the configured touch mode")
+        check_parent(parent_lost)
+        if not args.check and not core.connect(str(args.adb), args.serial, "MuMuEmulator12"):
+            raise RuntimeError("MaaCore failed to connect to the selected MuMu device")
+        ids = {}
+        for name, params in pending.items():
+            task_id = core.append_task(name, params)
+            if not task_id:
+                raise ValueError(f"MaaCore rejected the {name} task")
+            ids[task_id] = name
+        if args.check:
+            emit("Profile accepted by MaaCore: " + ", ".join(ids.values()))
+            return
+        check_parent(parent_lost)
+        if not core.start():
+            raise RuntimeError("MaaCore failed to start the daily queue")
+        started = True
+        idle_since = None
+        failed = set()
+        finished_this_run = set()
+        while True:
+            check_parent(parent_lost)
+            try:
+                code, info = events.get(timeout=0.25)
+            except Empty:
+                if core.running():
+                    idle_since = None
+                elif idle_since is None:
+                    idle_since = time.monotonic()
+                elif time.monotonic() - idle_since > 10:
+                    raise RuntimeError("MaaCore stopped without reporting queue completion")
+                continue
+            name = ids.get(info.get("taskid"), info.get("taskchain", "unknown"))
+            if code in (0, 1, 2):
+                raise RuntimeError(f"MaaCore error: {info.get('what') or code}")
+            if code == 10001:
+                emit(f"START {name}")
+            elif code == 10002 and name in pending:
+                if name in failed:
+                    continue
+                completed.add(name)
+                finished_this_run.add(name)
+                save_completed(args.checkpoint, identity, completed)
+                emit(f"DONE {name}")
+            elif code in (10000, 10004):
+                failed.add(name)
+                emit(f"FAILED {name}")
+                if name == "StartUp":
+                    raise RuntimeError("Could not reach the game home screen. Check maintenance, downloads or login.")
+            elif code == 20000:
+                steps = ", ".join(str(step) for step in (info.get("first") or []))
+                emit(f"WARNING {name}: {info.get('what') or steps or info.get('subtask') or 'subtask error'}")
+            elif code in (20001, 20003) and name not in failed:
+                failed.add(name)
+                emit(f"FAILED {name}: {info['why']}")
+            elif code == 3:
+                missing = (set(pending) - finished_this_run) | failed
+                if missing:
+                    raise RuntimeError("Daily tasks incomplete: " + ", ".join(sorted(missing)))
+                save_completed(args.checkpoint, identity, completed, queue_complete=True)
+                success = True
+                emit("COMPLETE " + ", ".join(tasks))
+                return
+    finally:
+        if started and not success:
+            core.stop()
+        del core
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--maa-dir", required=True, type=Path)
+    parser.add_argument("--adb", type=Path)
+    parser.add_argument("--serial", default="")
+    parser.add_argument("--tasks", type=Path, default=PROFILE)
+    parser.add_argument("--client-type", choices=["Official", "Bilibili"], default="Official")
+    parser.add_argument("--checkpoint", type=Path, help="Per-game-day progress file for this device")
+    parser.add_argument("--core-log-dir", type=Path,
+                        default=Path(os.getenv("LOCALAPPDATA", ".")) / "MAA-Daily" / "core")
+    parser.add_argument("--timeout-minutes", type=float, default=180)
+    parser.add_argument("--parent-pid", type=int, help="Stop when this Windows parent process exits")
+    parser.add_argument("--check", action="store_true", help="Load MaaCore and validate tasks without connecting")
+    args = parser.parse_args()
+    if not args.check and (not args.adb or not args.adb.is_file() or not args.serial):
+        parser.error("--adb must exist and --serial must identify the MuMu instance")
+    if not 0 < args.timeout_minutes <= 1440:
+        parser.error("--timeout-minutes must be between 0 and 1440")
+    for key in ("adb", "checkpoint", "core_log_dir", "tasks"):
+        if getattr(args, key) is not None:
+            setattr(args, key, getattr(args, key).resolve())
+    parent_lost = monitor_parent(args.parent_pid) if args.parent_pid is not None else None
+    watchdog = threading.Timer(args.timeout_minutes * 60, hard_timeout)
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        run(args, parent_lost)
+    finally:
+        watchdog.cancel()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except ParentStopped:
+        sys.exit(125)
+    except (OSError, ValueError, KeyError, ImportError, RuntimeError) as exc:
+        print(f"MAA daily failed: {exc}", file=sys.stderr, flush=True)
+        sys.exit(1)

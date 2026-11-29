@@ -1,0 +1,2 @@
+# Checkpoints identify the task profile by its file hash.
+/daily_tasks.json text eol=lf

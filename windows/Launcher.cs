@@ -18,7 +18,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyVersion("0.3.0.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -68,6 +68,12 @@ namespace MaaAutomatesDailies
         public string mumu_dir { get; set; }
         public int? instance { get; set; }
         public string daily_time { get; set; }
+    }
+
+    internal sealed class CommandFailed : Exception
+    {
+        internal readonly int ExitCode;
+        internal CommandFailed(int code, string reason) : base("退出码 " + code + "。" + reason) { ExitCode = code; }
     }
 
     // Each command receives its own non-inheritable job handle, held only by the GUI.
@@ -146,6 +152,11 @@ namespace MaaAutomatesDailies
         private readonly DateTimePicker dailyTime = new DateTimePicker();
         private readonly TextBox output = new TextBox();
         private readonly Label status = new Label();
+        private readonly Button managed;
+        private int? chosenInstance;
+        private string chosenInstall;
+        private bool fillingDevices, waitingForMumu;
+        private string verifiedInstaller, installerDigest;
         private bool busy;
         private volatile bool closing;
         private CommandJob activeJob;
@@ -159,11 +170,11 @@ namespace MaaAutomatesDailies
             Text = "MaaAutomatesDailies · 明日方舟";
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(650, 475);
-            ClientSize = new Size(775, 565);
+            ClientSize = new Size(775, 590);
 
-            var rows = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(20, 12, 20, 16) };
+            var rows = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new Padding(20, 12, 20, 16) };
             rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach (int height in new[] { 55, 36, 152, 55, 33 })
+            foreach (int height in new[] { 55, 54, 36, 152, 50, 33 })
                 rows.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             rows.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Controls.Add(rows);
@@ -171,7 +182,19 @@ namespace MaaAutomatesDailies
             var title = Caption("MaaAutomatesDailies", 22, true);
             title.ForeColor = accent;
             rows.Controls.Add(title, 0, 0);
-            rows.Controls.Add(Caption("安装目录与模拟器", 11, true), 0, 1);
+            var quick = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 2, RowCount = 1 };
+            quick.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
+            quick.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            managed = ActionButton("一键托管", "正在准备托管", EnableManaged);
+            managed.Margin = new Padding(0, 5, 12, 6);
+            managed.FlatStyle = FlatStyle.Flat;
+            managed.BackColor = accent;
+            managed.ForeColor = Color.White;
+            managed.FlatAppearance.BorderColor = accent;
+            quick.Controls.Add(managed, 0, 0);
+            quick.Controls.Add(Caption("自动下载缺少的组件，设好计划后立即跑一次日常。\n以后每天按下方选定的时间运行。", 9, false), 1, 0);
+            rows.Controls.Add(quick, 0, 1);
+            rows.Controls.Add(Caption("安装目录与模拟器", 11, true), 0, 2);
 
             var settings = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, RowCount = 4, ColumnCount = 4 };
             settings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 86));
@@ -179,7 +202,7 @@ namespace MaaAutomatesDailies
             settings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
             settings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125));
             for (int i = 0; i < 4; i++) settings.RowStyles.Add(new RowStyle(SizeType.Percent, 25F));
-            rows.Controls.Add(settings, 0, 2);
+            rows.Controls.Add(settings, 0, 3);
             AddPath(settings, 0, "MAA 目录", maa, "下载 MAA…", DownloadMaa);
             AddPath(settings, 1, "MuMu 目录", mumu, "下载安装器…", DownloadMumu);
             settings.Controls.Add(Caption("MuMu 实例", 9, false), 0, 2);
@@ -187,6 +210,14 @@ namespace MaaAutomatesDailies
             devices.Margin = new Padding(1, 7, 6, 4);
             devices.DropDownStyle = ComboBoxStyle.DropDown;
             devices.AccessibleName = "MuMu 实例，可选择名称或输入数字索引";
+            devices.TextChanged += delegate {
+                int? index = CurrentIndex();
+                if (!fillingDevices && index.HasValue) RememberInstance(index);
+            };
+            devices.SelectionChangeCommitted += delegate {
+                var selected = devices.SelectedItem as Device;
+                if (selected != null) RememberInstance(selected.index);
+            };
             controlsDuringIdle.Add(devices);
             settings.Controls.Add(devices, 1, 2);
             settings.Controls.Add(ActionButton("自动检测", "正在检测安装和实例", () => Detect(true)), 2, 2);
@@ -210,10 +241,6 @@ namespace MaaAutomatesDailies
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty, Padding = new Padding(0, 6, 0, 0) };
             var daily = ActionButton("运行日常", "正在运行日常", () => RunDaily(false));
             daily.Dock = DockStyle.None;
-            daily.FlatStyle = FlatStyle.Flat;
-            daily.BackColor = accent;
-            daily.ForeColor = Color.White;
-            daily.FlatAppearance.BorderColor = accent;
             daily.Width = 116;
             actions.Controls.Add(daily);
             var check = ActionButton("检查配置与版本", "正在检查配置与版本", () => RunDaily(true));
@@ -224,7 +251,7 @@ namespace MaaAutomatesDailies
             schedule.Dock = DockStyle.None;
             schedule.Width = 136;
             actions.Controls.Add(schedule);
-            rows.Controls.Add(actions, 0, 3);
+            rows.Controls.Add(actions, 0, 4);
 
             var logBar = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
             status.Text = "就绪";
@@ -237,7 +264,7 @@ namespace MaaAutomatesDailies
             open.LinkClicked += delegate { OpenLogDirectory(); };
             logBar.Controls.Add(status);
             logBar.Controls.Add(open);
-            rows.Controls.Add(logBar, 0, 4);
+            rows.Controls.Add(logBar, 0, 5);
             output.Multiline = true;
             output.WordWrap = false;
             output.ReadOnly = true;
@@ -248,7 +275,7 @@ namespace MaaAutomatesDailies
             output.Dock = DockStyle.Fill;
             output.Margin = new Padding(0, 3, 0, 0);
             output.AccessibleName = "运行输出";
-            rows.Controls.Add(output, 0, 5);
+            rows.Controls.Add(output, 0, 6);
             Shown += async delegate
             {
                 ReadConfig();
@@ -313,6 +340,43 @@ namespace MaaAutomatesDailies
                 ? (int?)value : null;
         }
 
+        private void RememberInstance(int? index)
+        {
+            chosenInstance = index;
+            chosenInstall = mumu.Text;
+        }
+
+        private static string InstallIdentity(string path)
+        {
+            if (String.IsNullOrWhiteSpace(path)) return "";
+            string dir = Path.GetFullPath(Environment.ExpandEnvironmentVariables(path.Trim().Trim('"')));
+            if (File.Exists(dir)) dir = Path.GetDirectoryName(dir);
+            if (Directory.Exists(Path.Combine(dir, "nx_main"))) dir = Path.Combine(dir, "nx_main");
+            return dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+
+        private void FillInstances(Device[] found)
+        {
+            fillingDevices = true;
+            try
+            {
+                devices.Items.Clear();
+                devices.Text = "";
+                devices.Items.AddRange(found);
+                if (chosenInstance.HasValue)
+                {
+                    var match = found.FirstOrDefault(d => d.index == chosenInstance);
+                    if (match != null && String.Equals(InstallIdentity(chosenInstall), InstallIdentity(mumu.Text), StringComparison.OrdinalIgnoreCase))
+                        devices.SelectedItem = match;
+                    else
+                        devices.Text = chosenInstance.Value.ToString(CultureInfo.InvariantCulture);
+                }
+                else if (found.Length == 1)
+                    devices.SelectedIndex = 0;
+            }
+            finally { fillingDevices = false; }
+        }
+
         private void ReadConfig()
         {
             if (!File.Exists(ConfigPath)) return;
@@ -323,6 +387,7 @@ namespace MaaAutomatesDailies
                 maa.Text = cfg.maa_dir ?? "";
                 mumu.Text = cfg.mumu_dir ?? "";
                 if (cfg.instance.HasValue) devices.Text = cfg.instance.Value.ToString(CultureInfo.InvariantCulture);
+                RememberInstance(cfg.instance);
                 if (cfg.daily_time != null)
                 {
                     DateTime parsed;
@@ -364,13 +429,13 @@ namespace MaaAutomatesDailies
                 File.WriteAllText(temp, json.Serialize(cfg) + Environment.NewLine, new UTF8Encoding(false));
                 if (File.Exists(ConfigPath)) File.Replace(temp, ConfigPath, null);
                 else File.Move(temp, ConfigPath);
+                RememberInstance(cfg.instance);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }
 
         private async Task<string> Detect(bool useFields)
         {
-            int? index = CurrentIndex();
             var args = new List<string> { "detect" };
             if (useFields && !String.IsNullOrWhiteSpace(maa.Text)) args.AddRange(new[] { "--maa", maa.Text.Trim() });
             if (useFields && !String.IsNullOrWhiteSpace(mumu.Text)) args.AddRange(new[] { "--mumu", mumu.Text.Trim() });
@@ -378,14 +443,8 @@ namespace MaaAutomatesDailies
             if (closing) throw new OperationCanceledException();
             maa.Text = reply.maa_dir ?? "";
             mumu.Text = reply.mumu_dir ?? "";
-            devices.Items.Clear();
-            devices.Text = "";
             Device[] found = reply.instances ?? new Device[0];
-            devices.Items.AddRange(found);
-            var preferred = found.FirstOrDefault(d => d.index == index);
-            if (preferred != null) devices.SelectedItem = preferred;
-            else if (index.HasValue) devices.Text = index.Value.ToString(CultureInfo.InvariantCulture);
-            else if (found.Length > 0) devices.SelectedIndex = 0;
+            FillInstances(found);
             if (String.IsNullOrWhiteSpace(maa.Text) || String.IsNullOrWhiteSpace(mumu.Text))
                 return "检测完成，请浏览或下载缺少的软件";
             return found.Length == 0 ? "未查到实例，可输入 MuMu 的实例索引" : "检测到 " + found.Length + " 个 MuMu 实例";
@@ -402,24 +461,128 @@ namespace MaaAutomatesDailies
             return "MAA 下载完成，可保存配置";
         }
 
-        private async Task<string> DownloadMumu()
+        private static string FileDigest(string path)
         {
-            var reply = await Setup("download-mumu");
+            using (var hash = SHA256.Create())
+            using (var stream = File.OpenRead(path)) return Convert.ToBase64String(hash.ComputeHash(stream));
+        }
+
+        private Task<string> DownloadMumu() { return InstallMumu(true); }
+
+        private async Task<string> InstallMumu(bool confirm)
+        {
+            if (!File.Exists(verifiedInstaller) || await Task.Run(() => FileDigest(verifiedInstaller)) != installerDigest)
+            {
+                var reply = await Setup("download-mumu");
+                if (!File.Exists(reply.installer)) throw new FileNotFoundException("未找到下载的 MuMu 安装器。");
+                verifiedInstaller = reply.installer;
+                installerDigest = await Task.Run(() => FileDigest(verifiedInstaller));
+            }
             if (closing) throw new OperationCanceledException();
-            if (!File.Exists(reply.installer)) throw new FileNotFoundException("未找到下载的 MuMu 安装器。");
-            if (MessageBox.Show(this, "MuMu 官方安装器已下载。\n\n" + reply.installer + "\n\n现在启动安装向导？", "安装 MuMu",
+            if (confirm && MessageBox.Show(this, "MuMu 官方安装器已下载。\n\n" + verifiedInstaller + "\n\n现在启动安装向导？", "安装 MuMu",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-                return "MuMu 安装器已保存到 " + reply.installer;
+                return "MuMu 安装器已保存到 " + verifiedInstaller;
             if (closing) throw new OperationCanceledException();
-            Process.Start(new ProcessStartInfo(reply.installer) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(reply.installer) });
-            return "已启动安装向导，安装完成后请点击“自动检测”";
+            using (Process.Start(new ProcessStartInfo(verifiedInstaller) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(verifiedInstaller) })) { }
+            if (confirm && !waitingForMumu) return "已启动安装向导，安装完成后请点击“自动检测”。";
+            waitingForMumu = true;
+            managed.Text = "安装完成，继续";
+            return "已打开 MuMu 安装向导。安装完成后点击“安装完成，继续”；需重新打开向导时点击“下载安装器…”。";
+        }
+
+        private void Step(string text)
+        {
+            if (closing) throw new OperationCanceledException();
+            status.Text = text;
+            Append(text);
+        }
+
+        private async Task<string> EnableManaged()
+        {
+            if (!CurrentIndex().HasValue && (chosenInstance.HasValue || !String.IsNullOrWhiteSpace(devices.Text)))
+                return "请先在“MuMu 实例”中选择目标实例，或输入它的数字索引。";
+            await Detect(true);
+            if (String.IsNullOrWhiteSpace(maa.Text))
+            {
+                Step("正在准备 MAA，缺少时会从官方发行版下载。");
+                var reply = await Setup("ensure-maa");
+                if (closing) throw new OperationCanceledException();
+                if (!Directory.Exists(reply.maa_dir)) throw new DirectoryNotFoundException("未能准备 MAA 安装目录。");
+                maa.Text = reply.maa_dir;
+            }
+            if (String.IsNullOrWhiteSpace(mumu.Text))
+            {
+                if (waitingForMumu)
+                    return "尚未检测到 MuMu。安装完成后再点“安装完成，继续”；如需重新打开向导，点击“下载安装器…”。";
+                Step("正在准备 MuMu 官方安装向导。");
+                return await InstallMumu(false);
+            }
+            waitingForMumu = false;
+            managed.Text = "一键托管";
+            if (devices.Items.Count == 0 && !chosenInstance.HasValue)
+            {
+                Step("MuMu 尚无实例，正在准备首个安卓实例。");
+                var reply = await Setup("ensure-instance", "--mumu", mumu.Text);
+                if (closing) throw new OperationCanceledException();
+                FillInstances(reply.instances ?? new Device[0]);
+            }
+            if (!(devices.SelectedItem is Device))
+            {
+                if (chosenInstance.HasValue)
+                    return devices.Items.Count == 0 ? "原选实例未找到。请在 MuMu 中恢复或创建目标实例，点击“自动检测”后重新选择。" :
+                        "原选实例未在当前 MuMu 中匹配。请重新选择目标实例，再点“一键托管”。";
+                return devices.Items.Count == 0 ? "未检测到安卓实例。请在 MuMu 中创建实例，再点“一键托管”。" :
+                    "检测到多个 MuMu 实例。请先选择账号所在的实例，再点“一键托管”。";
+            }
+
+            Step("正在设置每日 " + SelectedDailyTime() + " 的计划任务。");
+            string plan = await Schedule();
+            Step(plan + " 正在执行本次日常。");
+            bool retriedLogin = false;
+            while (true)
+            {
+                try
+                {
+                    await DailyCommand(false);
+                    return "本次日常已完成。以后每天 " + SelectedDailyTime() + " 自动运行。";
+                }
+                catch (CommandFailed ex)
+                {
+                    if (closing) throw;
+                    if (ex.ExitCode == 2) return "每日计划已生效，已有日常正在运行。";
+                    if (ex.ExitCode == 3)
+                    {
+                        if (!retriedLogin && MessageBox.Show(this, "每日计划已生效。请在 MuMu 中完成登录并进入游戏首页，再点“确定”继续本次日常。点击“取消”可稍后自行点击“运行日常”。",
+                            "等待游戏登录", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
+                        {
+                            retriedLogin = true;
+                            Step("正在继续本次日常。");
+                            continue;
+                        }
+                        return "每日计划已生效。进入游戏首页后，点击“运行日常”即可继续。";
+                    }
+                    Append(ex.Message);
+                }
+                catch (Exception ex)
+                {
+                    if (closing) throw;
+                    Append(ex.Message);
+                }
+                status.ForeColor = Color.Firebrick;
+                return "每日计划已生效，本次日常未完成。查看日志处理后，点击“运行日常”重试。";
+            }
         }
 
         private async Task<string> RunDaily(bool check)
         {
             SaveConfig();
-            await Command(Python, PythonArgs("run_daily.py", check ? new[] { "--check" } : new string[0]), false);
+            await DailyCommand(check);
             return check ? "配置与版本检查已完成" : "日常执行结束，请查看运行结果";
+        }
+
+        private Task<string> DailyCommand(bool check)
+        {
+            return Command(Python, PythonArgs("run_daily.py", check ? new[] { "--check" } : new string[0]), false);
         }
 
         private string SelectedDailyTime()
@@ -548,7 +711,7 @@ namespace MaaAutomatesDailies
                     }
                     if (args.Contains(Path.Combine(AppFolder, "run_daily.py")) && process.ExitCode == 2)
                         reason = "另一项日常任务正在运行。";
-                    throw new InvalidOperationException("退出码 " + process.ExitCode + "。" + reason);
+                    throw new CommandFailed(process.ExitCode, reason);
                 }
                 return last;
             }

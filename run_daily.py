@@ -32,6 +32,10 @@ class AlreadyRunning(Exception):
     pass
 
 
+class FirstLoginRequired(Exception):
+    pass
+
+
 @contextlib.contextmanager
 def single_run():
     import msvcrt
@@ -232,7 +236,7 @@ def run(check):
         LOG.info("当前实例尚未安装明日方舟官服，运行日常时将从鹰角官网下载。")
     if game["action"] == "installed":
         open_game(adb, serial)
-        raise RuntimeError("明日方舟官服已安装。请在 MuMu 中完成首次资源下载和账号登录，进入首页后再次运行日常。")
+        raise FirstLoginRequired("明日方舟官服已安装。请在 MuMu 中完成首次资源下载和账号登录，进入游戏首页后继续。")
     checkpoint = folder / "tasks.json"
     if not check:
         try:
@@ -283,6 +287,9 @@ def main():
     except AlreadyRunning as exc:
         LOG.warning("%s", exc)
         return 2
+    except FirstLoginRequired as exc:
+        LOG.info("%s", exc)
+        return 3
     except Exception:
         LOG.exception("Daily run failed. Log: %s", log_path)
         return 1

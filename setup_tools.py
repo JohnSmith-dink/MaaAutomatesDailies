@@ -1,7 +1,9 @@
 """Find local components and prepare official Windows downloads for the setup UI."""
 
 import argparse
+from contextlib import contextmanager, redirect_stdout
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -16,7 +18,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 import winreg
 
 from maa_config import CONFIG_FILE, STATE_DIR
-from maa_update import core_version, extract, release_info, release_zip
+from maa_update import acquire_update_lock, core_version, extract, release_info, release_zip
 
 
 # mumu.163.com/download/ → ADL channel gw_win → Windows, mainland China.
@@ -24,6 +26,7 @@ MUMU_DOWNLOAD = "https://mumu.nie.netease.com/api/dl/win?channel=gw-win"
 MUMU_PUBLISHER = "NetEase (Hangzhou) Network Co., Ltd"
 MAA_FILES = ("MAA.exe", "MaaCore.dll", "Python/asst/asst.py", "resource/version.json")
 MUMU_FILES = ("mumu-cli.exe", "adb.exe")
+INSTANCE_RETRY_SECONDS = 120
 
 
 def progress(message):
@@ -155,9 +158,46 @@ def list_instances(directory):
         raise RuntimeError(f"MuMu 实例列表格式异常：{exc}") from exc
 
 
-def detect(maa=None, mumu=None):
+def installation_paths():
+    yield from saved_paths(CONFIG_FILE)
+    yield from saved_paths(STATE_DIR / "config.local.json")
+    yield STATE_DIR / "components" / "MAA"
+    # A new portable release can live beside a previously scheduled checkout.
+    workdirs = discovery_paths(r"""
+        try {
+            $service = New-Object -ComObject Schedule.Service
+            $service.Connect()
+            $task = $service.GetFolder('\').GetTask('MAA-Arknights-Daily')
+            foreach ($action in $task.Definition.Actions) {
+                if ($action.Path -and [IO.Path]::GetFileName($action.Path) -match '^pythonw?\.exe$' -and
+                    $action.Arguments -match '(?i)[\\/]run_daily\.py(?:"|\s|$)') { $action.WorkingDirectory }
+            }
+        } catch { }
+        exit 0
+    """)
+    for workdir in workdirs:
+        yield from saved_paths(Path(workdir) / "config.local.json")
+    yield from discovery_paths("(Get-Process -Name MAA,MuMuNxMain,MuMuNxService,MuMuManager "
+                               "-ErrorAction SilentlyContinue).Path; exit 0")
+    yield from registry_paths()
+    yield from discovery_paths("""
+        $ws = New-Object -ComObject WScript.Shell
+        foreach ($name in 'Programs','CommonPrograms','DesktopDirectory','CommonDesktopDirectory') {
+            $dir = [Environment]::GetFolderPath($name)
+            if (!$dir) { continue }
+            $recursive = $name -in 'Programs','CommonPrograms'
+            Get-ChildItem -LiteralPath $dir -Filter *.lnk -File -Recurse:$recursive -ErrorAction SilentlyContinue |
+                Where-Object BaseName -Match 'MAA|MuMu|明日方舟助手' |
+                ForEach-Object { $ws.CreateShortcut($_.FullName).TargetPath }
+        }
+        exit 0
+    """)
+    yield from common_paths()
+
+
+def find_installations(**requested):
     found = {}
-    for kind, path in (("maa", maa), ("mumu", mumu)):
+    for kind, path in requested.items():
         if path is not None:
             folder = install_folder(path, kind)
             if not folder:
@@ -165,53 +205,117 @@ def detect(maa=None, mumu=None):
                 raise ValueError(f"请选择含有 {'、'.join(files)} 的 {kind.upper()} 安装目录。")
             found[kind] = folder
 
-    def consider(paths):
-        for path in paths:
-            for kind in ("maa", "mumu"):
+    if len(found) < len(requested):
+        for path in installation_paths():
+            for kind in requested:
                 if kind not in found and (folder := install_folder(path, kind)):
                     found[kind] = folder
-            if len(found) == 2:
+            if len(found) == len(requested):
                 break
+    return found
 
-    consider(saved_paths(CONFIG_FILE) + saved_paths(STATE_DIR / "config.local.json"))
-    if len(found) < 2:
-        # A new portable release can live beside a previously scheduled checkout.
-        workdirs = discovery_paths(r"""
-            try {
-                $service = New-Object -ComObject Schedule.Service
-                $service.Connect()
-                $task = $service.GetFolder('\').GetTask('MAA-Arknights-Daily')
-                foreach ($action in $task.Definition.Actions) {
-                    if ($action.Path -and [IO.Path]::GetFileName($action.Path) -match '^pythonw?\.exe$' -and
-                        $action.Arguments -match '(?i)[\\/]run_daily\.py(?:"|\s|$)') { $action.WorkingDirectory }
-                }
-            } catch { }
-            exit 0
-        """)
-        for workdir in workdirs:
-            consider(saved_paths(Path(workdir) / "config.local.json"))
-    if len(found) < 2:
-        consider(discovery_paths("(Get-Process -Name MAA,MuMuNxMain,MuMuNxService,MuMuManager "
-                                 "-ErrorAction SilentlyContinue).Path; exit 0"))
-    if len(found) < 2:
-        consider(registry_paths())
-    if len(found) < 2:
-        consider(discovery_paths("""
-            $ws = New-Object -ComObject WScript.Shell
-            foreach ($name in 'Programs','CommonPrograms','DesktopDirectory','CommonDesktopDirectory') {
-                $dir = [Environment]::GetFolderPath($name)
-                if (!$dir) { continue }
-                $recursive = $name -in 'Programs','CommonPrograms'
-                Get-ChildItem -LiteralPath $dir -Filter *.lnk -File -Recurse:$recursive -ErrorAction SilentlyContinue |
-                    Where-Object BaseName -Match 'MAA|MuMu|明日方舟助手' |
-                    ForEach-Object { $ws.CreateShortcut($_.FullName).TargetPath }
-            }
-            exit 0
-        """))
-    if len(found) < 2:
-        consider(common_paths())
+
+def detect(maa=None, mumu=None):
+    found = find_installations(maa=maa, mumu=mumu)
     return {"maa_dir": str(found.get("maa", "")), "mumu_dir": str(found.get("mumu", "")),
             "instances": list_instances(found["mumu"]) if "mumu" in found else []}
+
+
+@contextmanager
+def setup_lock(path, timeout, component):
+    # Closing the file releases the Windows lock even if the setup process crashes.
+    with path.open("a+b") as lock:
+        try:
+            with redirect_stdout(io.StringIO()):
+                acquire_update_lock(lock, timeout=timeout)
+        except RuntimeError as exc:
+            raise RuntimeError(f"等待其他 {component} 操作超时，请稍后重试。") from exc
+        yield
+
+
+def mumu_setup_command(directory, *args, timeout):
+    result = subprocess.run([directory / "mumu-cli.exe", *args], capture_output=True, encoding="utf-8",
+                            errors="replace", timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW)
+    if result.returncode:
+        raise RuntimeError((result.stderr or result.stdout).strip()[-400:] or f"MuMu 退出码 {result.returncode}")
+    raw = result.stdout.strip().lstrip("\ufeff")
+    data = json.loads(raw) if raw else {}
+    if not isinstance(data, dict):
+        raise RuntimeError("MuMu 返回了无法识别的命令结果。")
+    reports = [data, *(entry for entry in data.values() if isinstance(entry, dict))]
+    if any(report.get(code) not in (None, 0, "0") for report in reports for code in ("errcode", "error_code")):
+        raise RuntimeError(f"MuMu 返回错误：{str(data)[:400]}")
+    return data
+
+
+def creation_confirmed(reply):
+    # A concurrent user action can also make an instance appear. Require the CLI
+    # to acknowledge our creation of slot 0 before changing its settings.
+    if any(str(key).isdecimal() for key in reply):
+        reply = reply.get("0")
+    if not isinstance(reply, dict) or str(reply.get("index", "0")) != "0":
+        return False
+    return any(str(reply.get(code)) == "0" for code in ("errcode", "error_code"))
+
+
+def ensure_instance(mumu):
+    directory = install_folder(mumu, "mumu")
+    if not directory:
+        raise ValueError("请选择同时包含 mumu-cli.exe 和 adb.exe 的 MuMu 安装目录。")
+    state = STATE_DIR / "components"
+    state.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(os.path.normcase(str(directory)).encode()).hexdigest()[:20]
+    pending = state / f"mumu-create-{key}.pending"
+    with setup_lock(pending.with_suffix(".lock"), 420, "MuMu"):
+        instances = list_instances(directory)
+        if instances:
+            pending.unlink(missing_ok=True)
+            return {"instances": instances}
+        # MuMu's service may still be creating the disk after the CLI exits.
+        # After a short cooldown a fresh empty list permits retrying the same slot.
+        if pending.is_file():
+            age = time.time() - pending.stat().st_mtime
+            if 0 <= age < INSTANCE_RETRY_SECONDS:
+                remaining = int(INSTANCE_RETRY_SECONDS - age) + 1
+                raise RuntimeError(f"MuMu 已收到过创建请求。请先在多开管理器查看进度；"
+                                   f"若仍无实例，约 {remaining} 秒后可再次点击一键托管。")
+        pending.touch()
+        progress("MuMu 尚无安卓实例，正在创建一台…")
+        try:
+            try:
+                created = mumu_setup_command(directory, "create", "-v", "0", "-n", "1", timeout=300)
+            except OSError as exc:
+                # CreateProcess failed: the tool could not have sent a create request.
+                if isinstance(exc, (FileNotFoundError, PermissionError)) or getattr(exc, "winerror", 0) in (193, 216, 740):
+                    pending.unlink(missing_ok=True)
+                raise
+            deadline = time.monotonic() + 60
+            while not (instances := list_instances(directory)):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("未能及时读到新建实例。")
+                time.sleep(2)
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            if pending.exists():
+                pending.touch()
+            raise RuntimeError(f"未能确认 MuMu 创建结果，请检查多开管理器后再试一键托管。{exc}") from exc
+        pending.unlink(missing_ok=True)
+        # Only configure the sole, explicitly requested new index. Another instance
+        # that appeared during setup may belong to an independent user action.
+        if creation_confirmed(created) and len(instances) == 1 and instances[0]["index"] == 0:
+            width, height = "resolution_width.custom", "resolution_height.custom"
+            try:
+                mumu_setup_command(directory, "setting", "-v", "0", "-k", "resolution_mode", "-val", "custom",
+                                   "-k", width, "-val", "1920", "-k", height, "-val", "1080", timeout=45)
+                applied = mumu_setup_command(directory, "setting", "-v", "0", "-k", "resolution_mode",
+                                             "-k", width, "-k", height, timeout=45)
+                if (applied.get("resolution_mode") != "custom" or float(applied.get(width, 0)) != 1920
+                        or float(applied.get(height, 0)) != 1080):
+                    raise ValueError("分辨率回读不符。")
+            except (OSError, ValueError, TypeError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                raise RuntimeError(f"MuMu 实例已创建。请在模拟器中将分辨率设为 1920×1080 后继续。{exc}") from exc
+        else:
+            progress("请在启动器中核对目标实例，并确认其分辨率为横屏 16:9。")
+        return {"instances": instances}
 
 
 def check_destination(dest):
@@ -227,8 +331,26 @@ def check_destination(dest):
     return True
 
 
-def download_maa(destination):
+def ensure_maa(maa=None):
+    found = find_installations(maa=maa)
+    if "maa" in found:
+        return {"maa_dir": str(found["maa"])}
+    return download_maa(STATE_DIR / "components" / "MAA", reuse_existing=True)
+
+
+def download_maa(destination, *, reuse_existing=False):
     dest = Path(destination).expanduser()
+    # Use the same per-installation lock as maa_update to protect the rename and
+    # let another setup process reuse a completed managed install.
+    key = hashlib.sha256(os.path.normcase(str(dest.resolve())).encode()).hexdigest()[:20]
+    lock_path = Path(tempfile.gettempdir()) / f"maa-daily-update-{key}.lock"
+    with setup_lock(lock_path, 2100, "MAA"):
+        if reuse_existing and (installed := install_folder(dest, "maa")):
+            return {"maa_dir": str(installed)}
+        return install_maa_archive(dest)
+
+
+def install_maa_archive(dest):
     check_destination(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     progress("正在查询 MAA 官方稳定版…")
@@ -329,11 +451,19 @@ def main():
     locate.add_argument("--mumu")
     maa = commands.add_parser("download-maa")
     maa.add_argument("--dest", required=True)
+    managed = commands.add_parser("ensure-maa")
+    managed.add_argument("--maa", help="已选择的 MAA 安装目录")
+    instance = commands.add_parser("ensure-instance")
+    instance.add_argument("--mumu", required=True)
     commands.add_parser("download-mumu")
     args = parser.parse_args()
     try:
         if args.command == "detect":
             result = detect(args.maa, args.mumu)
+        elif args.command == "ensure-maa":
+            result = ensure_maa(args.maa)
+        elif args.command == "ensure-instance":
+            result = ensure_instance(args.mumu)
         elif args.command == "download-maa":
             result = download_maa(args.dest)
         else:

@@ -40,7 +40,14 @@ Source: "{#Payload}\app\daily_tasks.json"; DestDir: "{app}\app"; Flags: onlyifdo
 Source: "{#Payload}\{#Product}.exe"; DestDir: "{app}"; Flags: replacesameversion
 
 [Icons]
-Name: "{userprograms}\{#Product}"; Filename: "{app}\{#Product}.exe"; WorkingDir: "{app}"
+Name: "{userprograms}\{#Product}"; Filename: "{app}\{#Product}.exe"; WorkingDir: "{app}"; AppUserModelID: "MaaAutomatesDailies.Launcher"; AppUserModelToastActivatorCLSID: "E45F7000-A0DA-4C54-B13D-FC7E342BA801"
+
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\MaaAutomatesDailies.Launcher"; ValueType: string; ValueName: "DisplayName"; ValueData: "{#Product}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\MaaAutomatesDailies.Launcher"; ValueType: string; ValueName: "CustomActivator"; ValueData: "{{E45F7000-A0DA-4C54-B13D-FC7E342BA801}"
+Root: HKCU; Subkey: "Software\Classes\maaautomatesdailies"; ValueType: string; ValueData: "URL:MaaAutomatesDailies"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\maaautomatesdailies"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\maaautomatesdailies\shell\open\command"; ValueType: string; ValueData: """{app}\{#Product}.exe"" --from-notification"
 
 [Run]
 Filename: "{app}\{#Product}.exe"; WorkingDir: "{app}"; Flags: nowait skipifsilent

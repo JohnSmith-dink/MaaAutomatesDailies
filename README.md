@@ -106,6 +106,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\register-task.ps1 -Dai
 
 ## 运行记录与续跑
 
+### 失败时的 Windows 通知
+
+从 v0.7.0 起，Windows 安装版会在日常失败时发一条本地通知，说明卡在哪一步以及可以怎么处理。例如，作战失败时会提示检查代理指挥；首次安装游戏或明确识别到重新登录、账号验证时，会提示在 MuMu 中登录。进入游戏首页后，在启动器的「高级设置与日志」中点「运行日常」即可续跑。点通知可以打开启动器。
+
+顺利完成、当天已经跑完、已有另一轮正在运行和「检查配置与版本」都不会发提醒。对同一实例、同一游戏日和同一失败环节，自动重试不会重复弹窗。如果重试成功，程序会从通知中心移除之前的提醒。通知遵循 Windows「设置 → 系统 → 通知」中 MaaAutomatesDailies 的设置；启用「请勿打扰」时，可在通知中心查看。
+
+### 日志与进度
+
 日志和状态保存在当前 Windows 用户的 `%LOCALAPPDATA%\MAA-Daily` 下。官服游戏日以**北京时间 04:00** 为界。
 
 | 位置 | 用途 |
@@ -134,11 +142,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\build-release.
 
 ## Code signing policy
 
-v0.6.0 的 Windows 安装程序尚未签名。项目已提交 SignPath Foundation 免费开源签名申请，正在等待审核。拟签名的文件是本项目编译的启动器和安装程序。计划由维护者 JohnSmith-dink 审查发布代码、核对公开提交与构建产物，并逐次批准签名。[Windows 发布记录](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases) · [SignPath Foundation 的签名条件](https://signpath.org/terms)
+v0.7.0 的 Windows 安装程序尚未签名。项目已提交 SignPath Foundation 免费开源签名申请，正在等待审核。拟签名的文件是本项目编译的启动器和安装程序。计划由维护者 JohnSmith-dink 审查发布代码、核对公开提交与构建产物，并逐次批准签名。[Windows 发布记录](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases) · [SignPath Foundation 的签名条件](https://signpath.org/terms)
 
 ## 隐私与联网
 
 启动器在本机保存安装路径、定时时间、所选模拟器、运行日志和任务进度，通过本机 ADB 连接控制 MuMu。你在模拟器中的游戏界面登录。启动器不会向项目维护者发送账号凭据、日志或截图。
+
+官服游戏启动失败时，程序可在本机读取当前游戏界面的可访问性控件，判断是否需要重新登录。原始控件内容只在内存中使用。Windows 通知使用预设的处理建议，不包含账号、验证码或原始日志。
 
 检查版本和下载更新时，启动器会按需访问 GitHub、MAA 资源服务和鹰角的官方服务器或 CDN。下载 MuMu 时会访问网易的下载服务。这些服务会收到来源 IP、请求的资源和 HTTP 请求头。游戏和模拟器自身的联网行为适用各自的隐私政策。[GitHub 隐私声明](https://docs.github.com/zh/site-policy/privacy-policies/github-general-privacy-statement) · [《明日方舟》隐私政策](https://user.hypergryph.com/protocol/plain/ak/privacy)
 

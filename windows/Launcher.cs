@@ -18,7 +18,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.6.0.0")]
+[assembly: AssemblyVersion("0.7.0.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -28,7 +28,7 @@ namespace MaaAutomatesDailies
         private static extern bool SetProcessDPIAware();
 
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             SetProcessDPIAware();
             Application.EnableVisualStyles();
@@ -49,8 +49,7 @@ namespace MaaAutomatesDailies
                 if (error == 32 || error == 33)
                 {
                     // The installer must be able to replace this executable immediately.
-                    try { using (Process.Start(UpdateCommand("OpenWhenReady"))) { } }
-                    catch (Win32Exception launchError) { Trace.WriteLine(launchError); }
+                    OpenWhenReady();
                 }
                 else MessageBox.Show(ex.Message, "无法打开安装目录", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
@@ -65,8 +64,15 @@ namespace MaaAutomatesDailies
             using (var mutex = new Mutex(true, name, out first))
             {
                 if (first) Application.Run(new Launcher(installation != null));
+                else if (args.Length == 1 && args[0] == "--from-notification") OpenWhenReady();
                 else MessageBox.Show("这个目录的 MaaAutomatesDailies 窗口已经打开。", "MaaAutomatesDailies", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
+        }
+
+        private static void OpenWhenReady()
+        {
+            try { using (Process.Start(UpdateCommand("OpenWhenReady"))) { } }
+            catch (Win32Exception launchError) { Trace.WriteLine(launchError); }
         }
 
         internal static ProcessStartInfo UpdateCommand(string mode)
@@ -783,8 +789,8 @@ namespace MaaAutomatesDailies
                     if (ex.ExitCode == 2) return "每日计划已生效，已有日常正在运行。";
                     if (ex.ExitCode == 3)
                     {
-                        if (!retriedLogin && MessageBox.Show(this, "每日计划已生效。请在 MuMu 中完成登录并进入游戏首页，再点“确定”继续本次日常。点击“取消”可稍后自行点击“运行日常”。",
-                            "等待游戏登录", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
+                        if (!retriedLogin && MessageBox.Show(this, "每日计划已生效。请在 MuMu 中按游戏提示完成登录或账号验证，进入游戏首页后点“确定”继续本次日常。点“取消”可稍后从启动器运行日常。",
+                            "等待游戏登录或验证", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
                         {
                             retriedLogin = true;
                             Step("正在继续本次日常。");

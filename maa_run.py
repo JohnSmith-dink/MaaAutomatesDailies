@@ -5,9 +5,14 @@ import json
 import os
 from pathlib import Path
 from queue import Empty, Queue
+import re
+import subprocess
 import sys
 import threading
 import time
+import xml.etree.ElementTree as ET
+
+from game_update import PACKAGE
 
 
 PROFILE = Path(__file__).with_name("daily_tasks.json")
@@ -41,6 +46,66 @@ def hard_timeout():
 
 class ParentStopped(RuntimeError):
     pass
+
+
+class LoginRequired(RuntimeError):
+    pass
+
+
+def shows_login_prompt(raw):
+    # uiautomator appends a status line after the XML. Only inspect the game
+    # in the active window, never an input method or another app's controls.
+    if len(raw) > 2_000_000:
+        return False
+    start = raw.find(b"<hierarchy")
+    end = raw.find(b"</hierarchy>")
+    if start < 0 or end < start:
+        return False
+    try:
+        window = ET.fromstring(raw[start:end + len(b"</hierarchy>")]).find("node")
+    except (ET.ParseError, ValueError):
+        return False
+    if window is None or window.get("package") != PACKAGE:
+        return False
+
+    labels = set()
+    has_input = has_password = False
+    pending = [window]
+    while pending:
+        node = pending.pop()
+        if node.get("package") != PACKAGE or node.get("visible-to-user") == "false":
+            continue
+        pending.extend(node)
+        if node.get("class") == "android.widget.EditText" and node.get("enabled") != "false":
+            has_input = True
+            has_password |= node.get("password") == "true"
+        if node.get("password") != "true":
+            labels.update(node.get(key, "").strip() for key in ("text", "content-desc"))
+
+    # A login form may still be visible underneath a maintenance/network notice.
+    unavailable = r"维护|网络(?:连接)?(?:异常|错误|失败|超时|中断|不可用)|无法连接(?:到)?服务器|连接(?:已)?(?:丢失|断开|中断)"
+    if any(re.search(unavailable, label) for label in labels):
+        return False
+    expired = r"(?:您的|当前)?(?:(?:账号|帐号|账户)的?)?(?:登录(?:状态|凭证|信息)?|会话)(?:已经|已)?(?:失效|过期)"
+    if any(re.fullmatch(expired + r"(?:[，,。！!\s]*请(?:您)?重新登录)?[。！!]?", label) for label in labels):
+        return True
+    login = labels & {"登录", "账号登录", "密码登录", "验证码登录", "手机验证码登录", "手机号登录"}
+    code = labels & {"获取验证码", "发送验证码", "请输入验证码", "请输入短信验证码", "请输入手机验证码"}
+    verification = labels & {"新设备验证", "登录验证", "账号安全验证"}
+    return bool(has_input and ((login and (code or has_password)) or (verification and code)))
+
+
+def needs_official_login(adb, serial):
+    # Piping the dump gives the Android FileWriter a writable stdout without
+    # creating an XML file on the device. Never forward raw UI data to a log.
+    try:
+        result = subprocess.run([str(adb), "-s", serial, "exec-out", "sh", "-c",
+                                 "uiautomator dump /proc/self/fd/1 | cat"],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and shows_login_prompt(result.stdout)
 
 
 def monitor_parent(pid):
@@ -229,7 +294,15 @@ def run(args, parent_lost=None):
                 failed.add(name)
                 emit(f"FAILED {name}")
                 if name == "StartUp":
-                    raise RuntimeError("Could not reach the game home screen. Check maintenance, downloads or login.")
+                    # Stop following tasks before inspecting the screen that blocked StartUp.
+                    details = info.get("details", {})
+                    if (code == 10000 and args.client_type == "Official" and isinstance(details, dict)
+                            and not details.get("error") and core.stop()):
+                        started = False
+                        check_parent(parent_lost)
+                        if needs_official_login(args.adb, args.serial):
+                            raise LoginRequired("官服客户端要求登录或验证账号。请在 MuMu 中完成后进入游戏首页，再继续日常。")
+                    raise RuntimeError("未能进入游戏首页。请检查是否需要登录、服务器是否维护，或游戏资源是否仍在下载。")
             elif code == 20000:
                 steps = ", ".join(str(step) for step in (info.get("first") or []))
                 emit(f"WARNING {name}: {info.get('what') or steps or info.get('subtask') or 'subtask error'}")
@@ -286,6 +359,9 @@ if __name__ == "__main__":
         main()
     except ParentStopped:
         sys.exit(125)
+    except LoginRequired as exc:
+        print(exc, file=sys.stderr, flush=True)
+        sys.exit(3)
     except (OSError, ValueError, KeyError, ImportError, RuntimeError) as exc:
         print(f"MAA daily failed: {exc}", file=sys.stderr, flush=True)
         sys.exit(1)

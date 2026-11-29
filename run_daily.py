@@ -41,6 +41,7 @@ import subprocess
 import time
 
 from game_update import PACKAGE, ResourceDownloadInProgress, adb_command, ensure_game, verify_resources
+from daily_notifications import DailyAttempt, clear_resolved, notify_once
 from maa_config import STATE_DIR, load_config
 from maa_update import core_version, ensure_idle
 
@@ -58,7 +59,7 @@ class AlreadyRunning(Exception):
     pass
 
 
-class FirstLoginRequired(Exception):
+class LoginRequired(Exception):
     pass
 
 
@@ -133,16 +134,33 @@ def start_emulator(settings=None):
     raise RuntimeError(f"MuMu did not finish booting within five minutes ({last_error}).")
 
 
-def run_module(script, arguments):
+def run_module(script, arguments, attempt=None):
     python = Path(sys.executable).with_name("python.exe")
     command = [python, "-B", "-u", "-X", "utf8", ROOT / script, *arguments]
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           encoding="utf-8", errors="replace", env=env, cwd=ROOT,
                           creationflags=subprocess.CREATE_NO_WINDOW) as runner:
+        failed_task = None
+        active_task = None
         for line in runner.stdout:
-            LOG.info("%s", line.rstrip())
+            message = line.rstrip()
+            LOG.info("%s", message)
+            if attempt is not None and script == "maa_run.py":
+                match = re.fullmatch(r"(START|DONE|FAILED) (StartUp|Fight|Recruit|Infrast|Mall|Visit|Award)(?:: .*)?", message)
+                if match:
+                    event, task = match.groups()
+                    if event == "START":
+                        active_task = task
+                    elif event == "FAILED" and failed_task is None:
+                        failed_task = task
+                    elif event == "DONE" and task == active_task:
+                        active_task = None
         if runner.wait():
+            if script == "maa_run.py" and runner.returncode == 3:
+                raise LoginRequired("明日方舟需要登录。请在 MuMu 中登录或验证账号，进入游戏首页后继续。")
+            if attempt is not None:
+                attempt.stage = failed_task or active_task or attempt.stage
             raise RuntimeError(f"{script} exited {runner.returncode}. See the output above.")
 
 
@@ -240,21 +258,28 @@ def finish_shutdown(marker, result, settings):
     LOG.info("MAA worker exited and MuMu instance %s is off.", settings.instance)
 
 
-def run(check):
+def run(check, attempt=None):
+    if attempt is None:
+        attempt = DailyAttempt(game_day())
     settings = load_config()
-    day = game_day()
+    attempt.instance = settings.instance
+    day = attempt.day
     folder = STATE / "runs" / f"mumu-{settings.instance}" / day
     folder.mkdir(parents=True, exist_ok=True)
     marker = folder / "success.json"
     if marker.exists() and not check:
         LOG.info("The routine already completed for game day %s.", day)
+        attempt.stage = "Shutdown"
         finish_shutdown(marker, json.loads(marker.read_text(encoding="utf-8")), settings)
         return
+    attempt.stage = "Maa"
     LOG.info("Checking the official MAA stable release and resources.")
     run_module("maa_update.py", ["--install", settings.maa_dir] + (["--check"] if check else []))
     if not check:
         ensure_idle()
+    attempt.stage = "Emulator"
     adb, serial = start_emulator(settings)
+    attempt.stage = "Game"
     LOG.info("Checking the Hypergryph Android client.")
     game = ensure_game(adb, serial, check_only=check, work_dir=STATE / "downloads")
     LOG.info("Arknights client: %s", json.dumps(game, ensure_ascii=False))
@@ -262,7 +287,7 @@ def run(check):
         LOG.info("当前实例尚未安装明日方舟官服，运行日常时将从鹰角官网下载。")
     if game["action"] == "installed":
         open_game(adb, serial)
-        raise FirstLoginRequired("明日方舟官服已安装。请在 MuMu 中完成首次资源下载和账号登录，进入游戏首页后继续。")
+        raise LoginRequired("明日方舟官服已安装。请在 MuMu 中完成首次资源下载和账号登录，进入游戏首页后继续。")
     checkpoint = folder / "tasks.json"
     if not check:
         try:
@@ -279,19 +304,23 @@ def run(check):
                 progress = json.loads(checkpoint.read_text(encoding="utf-8"))
                 progress["queue_complete"] = False
                 write_json(checkpoint, progress)
+        attempt.stage = "StartUp"
         open_game(adb, serial)
     args = ["--maa-dir", settings.maa_dir, "--adb", adb, "--serial", serial,
             "--client-type", "Official", "--checkpoint", checkpoint, "--parent-pid", str(os.getpid())]
-    run_module("maa_run.py", args + (["--check"] if check else []))
+    attempt.stage = "Tasks"
+    run_module("maa_run.py", args + (["--check"] if check else []), attempt)
     if not check:
         progress = json.loads(checkpoint.read_text(encoding="utf-8"))
         if progress.get("queue_complete") is not True:
             raise RuntimeError("MAA did not confirm completion of its daily task queue.")
+        attempt.stage = "Resources"
         game["active_resource_version"] = verify_resources(adb, serial, game["resource_version"])
         result = {"finished_at": datetime.now(CST).isoformat(), "game_day": day,
                   "maa": str(settings.maa_dir), "maa_version": core_version(settings.maa_dir),
                   "completed": progress["completed"], "game": game}
         write_json(marker, result)
+        attempt.stage = "Shutdown"
         finish_shutdown(marker, result, settings)
         LOG.info("Daily routine completed for %s.", day)
 
@@ -309,31 +338,49 @@ def dispatch_launcher_update():
         LOG.warning("Could not start the launcher update check: %s", exc)
 
 
-def main(*, installed=False):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Check versions and task setup without playing.")
-    args = parser.parse_args()
+def configure_logging(day):
     logs = STATE / "logs"
     logs.mkdir(parents=True, exist_ok=True)
-    log_path = logs / f"{game_day()}.log"
+    log_path = logs / f"{day}.log"
     handlers = [logging.FileHandler(log_path, encoding="utf-8")]
     if sys.stdout is not None:
         handlers.append(logging.StreamHandler(sys.stdout))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=handlers)
+
+
+def main(*, installed=False):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Check versions and task setup without playing.")
+    args = parser.parse_args()
+    attempt = DailyAttempt(game_day())
     check_launcher = False
     try:
+        configure_logging(attempt.day)
         with single_run():
             check_launcher = (installed and not args.check and Path(sys.executable).name.lower() == "pythonw.exe"
                               and os.environ.get("MAA_LAUNCHER_GUI") != "1")
-            run(args.check)
+            try:
+                run(args.check, attempt)
+            except Exception as exc:
+                login = isinstance(exc, LoginRequired)
+                if login:
+                    LOG.info("%s", exc)
+                else:
+                    LOG.exception("Daily run failed during %s.", attempt.stage)
+                if not args.check:
+                    notify_once(STATE, attempt, "Login" if login else "Failure")
+                return 3 if login else 1
+            if not args.check:
+                clear_resolved(STATE, attempt)
+                if attempt.instance != "unconfigured":
+                    clear_resolved(STATE, DailyAttempt(attempt.day))
     except AlreadyRunning as exc:
         LOG.warning("%s", exc)
         return 2
-    except FirstLoginRequired as exc:
-        LOG.info("%s", exc)
-        return 3
     except Exception:
-        LOG.exception("Daily run failed. Log: %s", log_path)
+        LOG.exception("Could not initialize the daily run.")
+        if not args.check:
+            notify_once(STATE, attempt, "Failure")
         return 1
     finally:
         if check_launcher:

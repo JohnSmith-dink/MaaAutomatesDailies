@@ -4,16 +4,42 @@ param(
     [string] $PythonPath,
     [ValidatePattern('^[^\\/:*?"<>|]+$')]
     [string] $TaskName = 'MAA-Arknights-Daily',
-    [string] $DailyTime
+    [string] $DailyTime,
+    [switch] $UnregisterThisInstallation
 )
 
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).FullName
-$entry = (Get-Item -LiteralPath (Join-Path $root 'run_daily.py')).FullName
+$entry = Join-Path $root 'run_daily.py'
 $arguments = '-B -X utf8 "' + $entry + '"'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $userSid = $identity.User.Value
 
+function Get-TaskUserSid($Task) {
+    $id = $Task.Principal.UserId
+    if ($id -and $id -notmatch '^S-\d-') {
+        return ([Security.Principal.NTAccount]::new($id)).Translate(
+            [Security.Principal.SecurityIdentifier]).Value
+    }
+    return $id
+}
+
+if ($UnregisterThisInstallation) {
+    # A different checkout may have taken over the schedule since this app was installed.
+    $task = Get-ScheduledTask -TaskPath '\' -TaskName $TaskName -ErrorAction SilentlyContinue |
+        Where-Object { $_.TaskName -eq $TaskName }
+    if (!$task) { return }
+    $actions = @($task.Actions)
+    $bundledPython = Join-Path (Split-Path -Parent $root) 'runtime\pythonw.exe'
+    if ($actions.Count -eq 1 -and $actions[0].WorkingDirectory -ieq $root -and
+        $actions[0].Execute -ieq $bundledPython -and $actions[0].Arguments -ceq $arguments -and
+        (Get-TaskUserSid $task) -eq $userSid -and $PSCmdlet.ShouldProcess("\$TaskName", 'Unregister this installation')) {
+        Unregister-ScheduledTask -InputObject $task -Confirm:$false
+    }
+    return
+}
+
+if (!(Test-Path -LiteralPath $entry -PathType Leaf)) { throw "Daily runner missing: $entry" }
 $timeError = 'Daily time must be a 24-hour HH:mm string between 00:00 and 23:59, for example 08:05.'
 if (-not $PSBoundParameters.ContainsKey('DailyTime')) {
     $DailyTime = '12:30'
@@ -87,11 +113,7 @@ $description = 'Update Arknights and MAA and run the daily routine.'
 $legacyDescription = '启动 MuMu，核对并更新明日方舟和 MAA，再完成当日任务。'
 $existing = Get-ScheduledTask | Where-Object { $_.TaskPath -eq '\' -and $_.TaskName -eq $TaskName }
 if ($existing) {
-    $priorUser = $existing.Principal.UserId
-    if ($priorUser -and $priorUser -notmatch '^S-\d-') {
-        $priorUser = ([Security.Principal.NTAccount]::new($priorUser)).Translate(
-            [Security.Principal.SecurityIdentifier]).Value
-    }
+    $priorUser = Get-TaskUserSid $existing
     $priorActions = @($existing.Actions)
     $conflict = "Task '$TaskName' could not be identified as this user's MaaAutomatesDailies task. Choose a different -TaskName."
     if ($priorUser -ne $userSid -or $priorActions.Count -ne 1) {

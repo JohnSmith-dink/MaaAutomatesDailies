@@ -4,9 +4,9 @@
 
 ## Windows 版
 
-**[下载 Windows x64 便携版](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases/latest)**。在 Releases 页的 Assets 中选择名字以 `windows-x64.zip` 结尾的文件。压缩包自带 Python 运行环境，适用于 64 位 Windows 10 / 11。
+**[直接下载 Windows x64 安装程序（EXE）](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases/latest/download/MaaAutomatesDailies-windows-x64.exe)**。适用于 64 位 Windows 10 / 11，内含 Python 运行环境。
 
-1. 将 ZIP **全部解压**到准备长期保留的可写文件夹，双击 `MaaAutomatesDailies.exe`。
+1. 双击下载的 `MaaAutomatesDailies-windows-x64.exe`。安装完成后会自动打开启动器。以后可以从开始菜单打开 **MaaAutomatesDailies**。
 2. 选好「每日时间」（默认 **12:30**，按 Windows 本地时间），点 **「一键托管」**。启动器会找到 MAA 和 MuMu，保存配置，登记每日计划，并立即跑今天的日常。当天已经完成的日常会自动跳过。
 
 首次使用时，启动器按本机情况继续：
@@ -22,7 +22,11 @@
 
 空闲时点 **×** 即可退出。检测、下载或日常执行期间点 **×**，可以选择停止当前操作并退出，或留在窗口继续执行。计划任务由 Windows 独立管理，关闭启动器后仍会按已设置的时间执行。
 
-便携版的任务清单在 `app\daily_tasks.json`，本机路径和时间保存在 `app\config.local.json`。从源码版换到便携版或迁移目录时，先保留旧目录，从新位置点击「应用每日计划」。程序会核对旧任务的所有者、项目文件与启动命令，并让同一个 `MAA-Arknights-Daily` 任务指向新位置。若旧目录已经删除，请先在 Windows 任务计划程序中确认旧任务属于本项目，再手动移除并重新注册。
+安装版的程序目录是 `%LOCALAPPDATA%\Programs\MaaAutomatesDailies`。任务清单在程序目录下的 `app\daily_tasks.json`，本机路径和所选时间保存在 `app\config.local.json`。重装会保留这两个文件。
+
+需要便携版时，可以在 [GitHub Releases](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases/latest) 下载以 `windows-x64.zip` 结尾的压缩包，完整解压后打开 `MaaAutomatesDailies.exe`。从旧便携版换到安装版时，先保留旧目录。如果要沿用旧设置，可先关闭启动器，将旧目录中的 `app\config.local.json` 和自定义的 `app\daily_tasks.json` 复制到安装版的对应位置，再打开新版，点「应用每日计划」将原来的 Windows 计划切换到新位置。初次启用或想立即跑一次时，点「一键托管」。
+
+从源码版迁移时，这两个 JSON 文件在原仓库根目录。迁移计划时，程序会核对旧任务的所有者、项目文件和启动命令。如果旧目录已被删除，请先在 Windows 任务计划程序中确认旧任务属于本项目，再手动移除并重新注册。
 
 ## 从源码运行
 
@@ -116,4 +120,6 @@ MAA 整包升级时，脚本会迁移 `config` 和 `data` 目录。完整的旧�
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\build-release.ps1
 ```
 
-脚本编译图形启动器，从 python.org 获取并校验固定版本的 Windows x64 嵌入式运行环境，在 `dist\` 生成 ZIP 和 SHA-256 校验文件。下载的 ZIP 可使用 `Get-FileHash -Algorithm SHA256` 与同一 Release 中的校验文件核对。[Python 官方嵌入式发行版说明](https://docs.python.org/3/using/windows.html#the-embeddable-package)
+脚本编译图形启动器，并自动下载固定版本的 Python 嵌入式运行环境和 Inno Setup 编译器。它会核对两个下载文件的 SHA-256，验证编译器的发布者签名，然后在临时目录运行编译器。[Python 嵌入式发行版](https://docs.python.org/3/using/windows.html#the-embeddable-package) · [Inno Setup](https://jrsoftware.org/inno-setup)
+
+`dist\` 下会生成单文件安装程序 `MaaAutomatesDailies-windows-x64.exe`、带版本号的便携 ZIP，以及各自的 `.sha256` 文件。可以用 `Get-FileHash -Algorithm SHA256` 核对下载文件。

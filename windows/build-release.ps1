@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+$')]
-    [string] $Version = 'v0.3.0'
+    [string] $Version = 'v0.4.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,6 +15,7 @@ $package = Join-Path $stage $product
 $app = Join-Path $package 'app'
 $runtime = Join-Path $package 'runtime'
 $releaseName = "$product-$Version-windows-x64.zip"
+$installerName = "$product-windows-x64.exe"
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
 # https://www.python.org/downloads/release/python-31317/
@@ -23,11 +24,31 @@ $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $pythonArchive = 'python-3.13.17-embed-amd64.zip'
 $pythonUrl = "https://www.python.org/ftp/python/3.13.17/$pythonArchive"
 $pythonSha256 = '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38'
-$cachedRuntime = Join-Path $downloads $pythonArchive
+# The digest is published with the signed x64 installer in the official release.
+$innoArchive = 'innosetup-7.1.1-x64.exe'
+$innoUrl = "https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/$innoArchive"
+$innoSha256 = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
 $publicFiles = @(
     'run_daily.py', 'maa_run.py', 'maa_update.py', 'maa_config.py', 'game_update.py',
     'setup_tools.py', 'register-task.ps1', 'daily_tasks.json', 'config.example.json'
 )
+
+function Get-VerifiedDownload($name, $url, $sha256) {
+    $cached = Join-Path $downloads $name
+    if ((Test-Path -LiteralPath $cached -PathType Leaf) -and
+        (Get-FileHash -LiteralPath $cached -Algorithm SHA256).Hash -eq $sha256) {
+        return $cached
+    }
+    $download = Join-Path $stage $name
+    & curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' `
+        --retry 2 --connect-timeout 20 --max-time 180 --output $download $url
+    if ($LASTEXITCODE -ne 0) { throw "Could not download $url" }
+    if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $sha256) {
+        throw "Official SHA-256 did not match $name"
+    }
+    Copy-Item -LiteralPath $download -Destination $cached -Force
+    return $cached
+}
 
 try {
     [void][IO.Directory]::CreateDirectory($app)
@@ -41,17 +62,11 @@ try {
         /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll (Join-Path $PSScriptRoot 'Launcher.cs')
     if ($LASTEXITCODE -ne 0) { throw 'The Windows launcher did not compile.' }
 
-    if (!(Test-Path -LiteralPath $cachedRuntime -PathType Leaf) -or
-        (Get-FileHash -LiteralPath $cachedRuntime -Algorithm SHA256).Hash -ne $pythonSha256) {
-        $download = Join-Path $stage $pythonArchive
-        & curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' `
-            --retry 2 --connect-timeout 20 --max-time 180 --output $download $pythonUrl
-        if ($LASTEXITCODE -ne 0) { throw "Could not download $pythonUrl" }
-        if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $pythonSha256) {
-            throw "Official Python SHA-256 did not match $pythonArchive"
-        }
-        Copy-Item -LiteralPath $download -Destination $cachedRuntime -Force
+    $appVersion = $Version.Substring(1)
+    if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne "$appVersion.0") {
+        throw "Launcher.cs version must match $Version"
     }
+    $cachedRuntime = Get-VerifiedDownload $pythonArchive $pythonUrl $pythonSha256
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory($cachedRuntime, $runtime)
     [IO.File]::WriteAllText((Join-Path $runtime 'python313._pth'),
@@ -78,12 +93,27 @@ with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslev
     $builtZip = Join-Path $stage $releaseName
     $makeZip | & $python -I -B - $package $builtZip
     if ($LASTEXITCODE -ne 0) { throw 'Release archive creation failed.' }
-    $digest = (Get-FileHash -LiteralPath $builtZip -Algorithm SHA256).Hash.ToLowerInvariant()
-    [IO.File]::WriteAllText("$builtZip.sha256", "$digest  $releaseName`n", [Text.Encoding]::ASCII)
-    foreach ($file in @($releaseName, "$releaseName.sha256")) {
-        Copy-Item -LiteralPath (Join-Path $stage $file) -Destination (Join-Path $dist $file) -Force
+    $innoSetup = Get-VerifiedDownload $innoArchive $innoUrl $innoSha256
+    $signature = Get-AuthenticodeSignature -LiteralPath $innoSetup
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo(
+        [Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'Pyrsys B.V.') {
+        throw 'Official Inno Setup compiler installer signature verification failed.'
     }
-    Write-Output "$(Join-Path $dist $releaseName)  SHA-256 $digest"
+    $compilerDir = Join-Path $stage 'compiler'
+    $portable = Start-Process -FilePath $innoSetup -Wait -PassThru -WindowStyle Hidden `
+        -ArgumentList ('/PORTABLE=1 /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOICONS /SP- /DIR="' + $compilerDir + '"')
+    if ($portable.ExitCode -ne 0) { throw "Inno Setup portable extraction failed ($($portable.ExitCode))." }
+    & (Join-Path $compilerDir 'ISCC.exe') --quiet "--define=AppVersion=$appVersion" `
+        "--define=Payload=$package" "--output-dir=$stage" (Join-Path $PSScriptRoot 'installer.iss')
+    if ($LASTEXITCODE -ne 0) { throw 'The installer did not compile.' }
+
+    foreach ($file in @($releaseName, $installerName)) {
+        $built = Join-Path $stage $file
+        $digest = (Get-FileHash -LiteralPath $built -Algorithm SHA256).Hash.ToLowerInvariant()
+        [IO.File]::WriteAllText("$built.sha256", "$digest  $file`n", [Text.Encoding]::ASCII)
+        Copy-Item -LiteralPath $built, "$built.sha256" -Destination $dist -Force
+        Write-Output "$(Join-Path $dist $file)  SHA-256 $digest"
+    }
 } finally {
     $work = Get-Item -LiteralPath $stage
     if ($work.Parent.FullName -eq $dist -and $work.Name -match '^stage-[0-9a-f]{32}$' -and

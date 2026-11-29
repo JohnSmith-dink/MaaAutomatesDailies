@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
@@ -13,10 +14,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MAA 值日生")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.1.0.0")]
+[assembly: AssemblyVersion("0.1.1.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -67,6 +69,64 @@ namespace MaaAutomatesDailies
         public int? instance { get; set; }
     }
 
+    // Each command receives its own non-inheritable job handle, held only by the GUI.
+    internal sealed class CommandJob : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        private CommandJob() : base(true) { }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BasicLimits
+        {
+            public long ProcessTime, JobTime;
+            public uint Flags;
+            public UIntPtr MinWorkingSet, MaxWorkingSet;
+            public uint ActiveProcesses;
+            public UIntPtr Affinity;
+            public uint Priority, Scheduling;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ExtendedLimits
+        {
+            public BasicLimits Basic;
+            public ulong ReadOperations, WriteOperations, OtherOperations, ReadBytes, WriteBytes, OtherBytes;
+            public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern CommandJob CreateJobObject(IntPtr attributes, string name);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetInformationJobObject(CommandJob job, int kind, ref ExtendedLimits limits, uint size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool AssignProcessToJobObject(CommandJob job, IntPtr process);
+        [DllImport("kernel32.dll")]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        internal static CommandJob Create()
+        {
+            var job = CreateJobObject(IntPtr.Zero, null);
+            if (job.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+            try { job.SetKillOnClose(true); return job; }
+            catch { job.Dispose(); throw; }
+        }
+
+        internal void SetKillOnClose(bool enabled)
+        {
+            var limits = new ExtendedLimits();
+            limits.Basic.Flags = enabled ? 0x2000u : 0u;  // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if (!SetInformationJobObject(this, 9, ref limits, (uint)Marshal.SizeOf(typeof(ExtendedLimits))))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        internal void Assign(Process process)
+        {
+            if (!AssignProcessToJobObject(this, process.Handle))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "无法绑定本次操作，已取消启动。");
+        }
+
+        protected override bool ReleaseHandle() { return CloseHandle(handle); }
+    }
+
     internal sealed class Launcher : Form
     {
         private readonly string root = AppDomain.CurrentDomain.BaseDirectory;
@@ -85,7 +145,8 @@ namespace MaaAutomatesDailies
         private readonly TextBox output = new TextBox();
         private readonly Label status = new Label();
         private bool busy;
-        private bool closeWhenDone;
+        private volatile bool closing;
+        private CommandJob activeJob;
 
         public Launcher()
         {
@@ -288,6 +349,7 @@ namespace MaaAutomatesDailies
             if (useFields && !String.IsNullOrWhiteSpace(maa.Text)) args.AddRange(new[] { "--maa", maa.Text.Trim() });
             if (useFields && !String.IsNullOrWhiteSpace(mumu.Text)) args.AddRange(new[] { "--mumu", mumu.Text.Trim() });
             var reply = await Setup(args.ToArray());
+            if (closing) throw new OperationCanceledException();
             maa.Text = reply.maa_dir ?? "";
             mumu.Text = reply.mumu_dir ?? "";
             devices.Items.Clear();
@@ -308,6 +370,7 @@ namespace MaaAutomatesDailies
             string dest = PickFolder("选择一个新的或空的 MAA 安装目录", "");
             if (dest == null) return "已取消下载";
             var reply = await Setup("download-maa", "--dest", dest);
+            if (closing) throw new OperationCanceledException();
             if (!Directory.Exists(reply.maa_dir)) throw new InvalidDataException("下载未返回有效的 MAA 目录。");
             maa.Text = reply.maa_dir;
             return "MAA 下载完成，可保存配置";
@@ -316,10 +379,12 @@ namespace MaaAutomatesDailies
         private async Task<string> DownloadMumu()
         {
             var reply = await Setup("download-mumu");
+            if (closing) throw new OperationCanceledException();
             if (!File.Exists(reply.installer)) throw new FileNotFoundException("未找到下载的 MuMu 安装器。");
             if (MessageBox.Show(this, "MuMu 官方安装器已下载。\n\n" + reply.installer + "\n\n现在启动安装向导？", "安装 MuMu",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return "MuMu 安装器已保存到 " + reply.installer;
+            if (closing) throw new OperationCanceledException();
             Process.Start(new ProcessStartInfo(reply.installer) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(reply.installer) });
             return "已启动安装向导，安装完成后请点击“自动检测”";
         }
@@ -372,51 +437,93 @@ namespace MaaAutomatesDailies
             return escaped.Append('\\', 2 * slashes).Append('"').ToString();
         }
 
-        private Task<string> Command(string exe, string[] args, bool jsonResult)
+        private async Task<string> Command(string exe, string[] args, bool jsonResult)
         {
-            return Task.Run(() =>
+            if (closing) throw new OperationCanceledException();
+            using (var job = CommandJob.Create())
             {
-                if (!File.Exists(exe)) throw new FileNotFoundException("运行文件缺失，请完整解压程序包：" + exe);
-                var info = new ProcessStartInfo(exe, String.Join(" ", args.Select(Quote))) {
-                    WorkingDirectory = AppFolder, UseShellExecute = false, CreateNoWindow = true,
-                    StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
-                    RedirectStandardOutput = true, RedirectStandardError = true
-                };
-                info.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
-                info.EnvironmentVariables["MAA_LAUNCHER_PYTHON"] = Python;
-                using (var process = new Process { StartInfo = info })
+                activeJob = job;
+                bool exited = false;
+                try
                 {
-                    string last = "", error = "";
-                    process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
-                        if (!String.IsNullOrEmpty(e.Data)) { last = e.Data; if (!jsonResult) PostLine(last); }
-                    };
-                    process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) {
-                        if (!String.IsNullOrEmpty(e.Data)) { error = e.Data; PostLine(error); }
-                    };
-                    process.Start();
-                    process.BeginOutputReadLine();
-                    process.BeginErrorReadLine();
-                    process.WaitForExit();
-                    if (process.ExitCode != 0)
-                    {
-                        string reason = String.IsNullOrWhiteSpace(error) ? last : error;
-                        if (jsonResult && last.StartsWith("{"))
-                        {
-                            var result = json.Deserialize<SetupReply>(last);
-                            if (result != null && !String.IsNullOrEmpty(result.error)) reason = result.error;
-                        }
-                        if (args.Contains(Path.Combine(AppFolder, "run_daily.py")) && process.ExitCode == 2)
-                            reason = "另一项日常任务正在运行。";
-                        throw new InvalidOperationException("退出码 " + process.ExitCode + "。" + reason);
-                    }
-                    return last;
+                    string result = await Task.Run(() => RunCommand(exe, args, jsonResult, job, () => exited = true));
+                    if (closing) throw new OperationCanceledException();
+                    return result;
                 }
-            });
+                finally
+                {
+                    activeJob = null;
+                    // Both a completed check and an error may leave MuMu open for user input.
+                    if (!closing && exited) job.SetKillOnClose(false);
+                }
+            }
+        }
+
+        private string RunCommand(string exe, string[] args, bool jsonResult, CommandJob job, Action onExit)
+        {
+            if (!File.Exists(exe)) throw new FileNotFoundException("运行文件缺失，请完整解压程序包：" + exe);
+            // The gate does no work until assigned, including when the GUI dies between
+            // Process.Start and Assign. Loss of the only writer makes the gate see EOF.
+            const string gate = "import subprocess,sys\nsys.exit(subprocess.call(sys.argv[1:],stdin=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW) " +
+                "if sys.stdin.buffer.read(1)==bytes([1]) else 125)";
+            var gatedArgs = new[] { "-I", "-S", "-B", "-c", gate, exe }.Concat(args);
+            var info = new ProcessStartInfo(Python, String.Join(" ", gatedArgs.Select(Quote))) {
+                WorkingDirectory = AppFolder, UseShellExecute = false, CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+            };
+            info.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+            info.EnvironmentVariables["MAA_LAUNCHER_PYTHON"] = Python;
+            using (var process = new Process { StartInfo = info })
+            {
+                string last = "", error = "";
+                var outputEnded = new TaskCompletionSource<bool>();
+                var errorEnded = new TaskCompletionSource<bool>();
+                process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
+                    if (e.Data == null) outputEnded.TrySetResult(true);
+                    else if (e.Data.Length != 0) { last = e.Data; if (!jsonResult) PostLine(last); }
+                };
+                process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) {
+                    if (e.Data == null) errorEnded.TrySetResult(true);
+                    else if (e.Data.Length != 0) { error = e.Data; PostLine(error); }
+                };
+                process.Start();
+                using (var input = process.StandardInput)
+                {
+                    job.Assign(process);
+                    input.BaseStream.WriteByte(1);
+                    input.BaseStream.Flush();
+                }
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+                // Parameterless WaitForExit also waits for pipe EOF. A resident
+                // emulator or adb server can retain a pipe after the backend exits.
+                while (!process.WaitForExit(60000)) { }
+                onExit();
+                if (!Task.WaitAll(new Task[] { outputEnded.Task, errorEnded.Task }, 1000))
+                {
+                    process.CancelOutputRead();
+                    process.CancelErrorRead();
+                }
+                if (process.ExitCode != 0)
+                {
+                    string reason = String.IsNullOrWhiteSpace(error) ? last : error;
+                    if (jsonResult && last.StartsWith("{"))
+                    {
+                        var result = json.Deserialize<SetupReply>(last);
+                        if (result != null && !String.IsNullOrEmpty(result.error)) reason = result.error;
+                    }
+                    if (args.Contains(Path.Combine(AppFolder, "run_daily.py")) && process.ExitCode == 2)
+                        reason = "另一项日常任务正在运行。";
+                    throw new InvalidOperationException("退出码 " + process.ExitCode + "。" + reason);
+                }
+                return last;
+            }
         }
 
         private async Task<bool> Execute(string active, Func<Task<string>> action)
         {
-            if (busy) return false;
+            if (busy || closing) return false;
             busy = true;
             foreach (var control in controlsDuringIdle) control.Enabled = false;
             status.ForeColor = accent;
@@ -425,12 +532,15 @@ namespace MaaAutomatesDailies
             bool ok = false;
             try
             {
-                status.Text = await action();
+                string result = await action();
+                if (closing) return false;
+                status.Text = result;
                 Append(status.Text);
                 ok = true;
             }
             catch (Exception ex)
             {
+                if (closing) return false;
                 status.Text = "操作失败";
                 status.ForeColor = Color.Firebrick;
                 Append(ex.Message);
@@ -438,26 +548,22 @@ namespace MaaAutomatesDailies
             finally
             {
                 busy = false;
-                foreach (var control in controlsDuringIdle) control.Enabled = true;
-                if (closeWhenDone)
-                {
-                    closeWhenDone = false;
-                    if (ok) Close();
-                    else { WindowState = FormWindowState.Normal; Activate(); }
-                }
+                if (!closing)
+                    foreach (var control in controlsDuringIdle) control.Enabled = true;
             }
             return ok;
         }
 
         private void PostLine(string value)
         {
-            if (IsDisposed || !IsHandleCreated) return;
+            if (closing || IsDisposed || !IsHandleCreated) return;
             try { BeginInvoke((Action)(() => Append(value))); }
             catch (InvalidOperationException) { }
         }
 
         private void Append(string value)
         {
+            if (closing) return;
             if (output.TextLength > 90000) output.Text = output.Text.Substring(30000);
             output.AppendText(value + Environment.NewLine);
         }
@@ -475,14 +581,15 @@ namespace MaaAutomatesDailies
 
         private void OnClosing(object sender, FormClosingEventArgs e)
         {
-            if (!busy || e.CloseReason != CloseReason.UserClosing) return;
-            e.Cancel = true;
-            if (MessageBox.Show(this, "当前操作正在运行。要最小化窗口，等操作结束后再退出吗？", "MAA 值日生",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            if (busy && !closing && e.CloseReason == CloseReason.UserClosing &&
+                MessageBox.Show(this, "停止本窗口启动的操作并退出？", "MAA 值日生",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             {
-                closeWhenDone = true;
-                WindowState = FormWindowState.Minimized;
+                e.Cancel = true;
+                return;
             }
+            closing = true;
+            if (activeJob != null) activeJob.Dispose();
         }
     }
 }

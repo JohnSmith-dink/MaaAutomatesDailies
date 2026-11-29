@@ -2,11 +2,22 @@
 
 **MAD · MAA 值日生** 是一个 Windows 上的《明日方舟》国服日常脚本。到点后，它检查 MAA 和游戏更新，启动指定的 MuMu 安卓实例，调用 MaaCore 跑完日常，再关闭模拟器。定时执行由 Windows 任务计划程序负责。
 
-## 开始使用
+## Windows 版
+
+**[下载 Windows x64 便携版](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases/latest)**。在 Releases 页的 Assets 中选择名字以 `windows-x64.zip` 结尾的文件。压缩包自带 Python 运行环境，适用于 64 位 Windows 10 / 11。
+
+1. 将 ZIP **全部解压**到一个可写、准备长期保留的文件夹，双击 `MaaAutomatesDailies.exe`。启动器会检测本机的 MAA 和 MuMu，也可以手动浏览安装目录。
+2. 缺少 MAA 时，启动器可以从 MAA 官方 GitHub Releases 下载稳定版，校验后解压到所选目录。缺少 MuMu 时，它会从网易官网下载 Windows 安装程序，验证发布者签名，再由你启动安装向导。安装完 MuMu 后创建安卓实例，回到启动器重新检测。
+3. 选择要跑日常的实例，保存配置。分辨率推荐 **1920×1080**。如果该实例里还没有《明日方舟》官服，首次运行日常时会自动从鹰角官网下载并安装 APK。首次登录和游戏要求的验证需在 MuMu 内完成。
+4. 先运行一次配置检查，再执行日常。默认用现有理智刷 `1-7`，请确认该关已解锁代理指挥。需要每天自动执行时，在启动器中启用每天 12:30 的计划任务，之后可以关闭启动器。
+
+便携版的任务清单在 `app\daily_tasks.json`，保存的本机路径在 `app\config.local.json`。计划任务会引用解压目录。移动程序前，请先在 Windows 任务计划程序中移除原来的 `MAA-Arknights-Daily`，再从新位置注册。
+
+## 从源码运行
 
 准备一台已登录 Windows 的 x64 电脑，安装 **64 位 CPython 3.10 或更高的 3.x 版本**、MuMu 模拟器和 Windows x64 版 MAA。以下命令使用已实测的 Python 3.13。MuMu 的安装目录需要包含 `mumu-cli.exe` 和 `adb.exe`。脚本使用 Python 标准库、Windows 自带的 `curl.exe` 和 MAA 安装包里的 Python 接口。[MAA 下载](https://github.com/MaaAssistantArknights/MaaAssistantArknights/releases/latest) · [MuMu 官网](https://mumu.163.com/)
 
-在要运行的 MuMu 实例里安装**鹰角官服安卓客户端**，手动登录并进入游戏首页。把模拟器设为横屏 16:9，推荐 **1920×1080**。使用默认作战配置前，先在游戏里确认 `1-7` 可以代理指挥。运行日常时请退出 MAA 桌面程序，让脚本独占该实例。[明日方舟官方下载](https://ak.hypergryph.com/download)
+脚本支持**鹰角官服安卓客户端**，会在目标实例缺少游戏时下载安装。把模拟器设为横屏 16:9，推荐 **1920×1080**。首次登录后，在游戏里确认 `1-7` 可以代理指挥。运行日常时请退出 MAA 桌面程序，让脚本独占该实例。[明日方舟官方下载](https://ak.hypergryph.com/download)
 
 ### 1. 填写本机路径
 
@@ -78,3 +89,13 @@ Get-ScheduledTaskInfo -TaskName MAA-Arknights-Daily
 MAA 整包升级时，脚本会迁移 `config` 和 `data` 目录。完整的旧安装保存在安装目录旁的 `.<原目录名>.maa-daily-backup\installation`，可从中取回额外的自定义文件。
 
 游戏操作与画面识别由 [MaaAssistantArknights](https://github.com/MaaAssistantArknights/MaaAssistantArknights) 提供，识别资源来自 [MaaResource](https://github.com/MaaAssistantArknights/MaaResource)。本仓库提供调用这些组件的脚本和任务配置。
+
+## 构建 Windows 发布包
+
+在安装有 Windows PowerShell 和 .NET Framework 4.x C# 编译器的 Windows 上，在仓库根目录执行以下命令。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\build-release.ps1
+```
+
+脚本编译图形启动器，从 python.org 获取并校验固定版本的 Windows x64 嵌入式运行环境，在 `dist\` 生成 ZIP 和 SHA-256 校验文件。下载的 ZIP 可使用 `Get-FileHash -Algorithm SHA256` 与同一 Release 中的校验文件核对。[Python 官方嵌入式发行版说明](https://docs.python.org/3/using/windows.html#the-embeddable-package)

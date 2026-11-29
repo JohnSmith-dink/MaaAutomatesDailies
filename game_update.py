@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ PACKAGE = "com.hypergryph.arknights"
 VERSION_URL = "https://ak-conf.hypergryph.com/config/prod/official/Android/version"
 # This spelling is the Android link on https://ak.hypergryph.com/download.
 APK_URL = "https://ak.hypergryph.com/downloads/android_lastest"
+LOG = logging.getLogger(__name__)
 
 
 class ResourceDownloadInProgress(RuntimeError):
@@ -44,10 +46,18 @@ def version_tuple(value):
 
 
 def installed_version(adb, serial):
+    # An empty package listing is a normal first install. A broken ADB
+    # connection or an unreadable version must still stop the run.
+    lines = adb_command(adb, serial, "shell", "pm", "list", "packages", PACKAGE).splitlines()
+    packages = [line.strip() for line in lines if line.strip()]
+    if any(not entry.startswith("package:") for entry in packages):
+        raise RuntimeError("Android could not list the installed Arknights packages.")
+    if f"package:{PACKAGE}" not in packages:
+        return None
     output = adb_command(adb, serial, "shell", "dumpsys", "package", PACKAGE)
     match = re.search(r"^\s*versionName=(\S+)\s*$", output, re.MULTILINE)
     if not match:
-        raise RuntimeError(f"Could not find the installed official game ({PACKAGE}) on {serial}.")
+        raise RuntimeError(f"Could not read the installed version of {PACKAGE} on {serial}.")
     version_tuple(match[1])
     return match[1]
 
@@ -105,12 +115,18 @@ def download_apk(destination):
         length = int(response.headers.get("Content-Length") or 0)
         if length and shutil.disk_usage(destination.parent).free < length:
             raise RuntimeError(f"Not enough space for the game APK ({length:,} bytes).")
+        LOG.info("正在从鹰角官网下载明日方舟官服 APK%s。", f"（{length / 1024**2:.0f} MiB）" if length else "")
         with destination.open("wb") as out:
             prefix = response.read(4)
             if prefix != b"PK\x03\x04":
                 raise RuntimeError("The official game download did not return an APK.")
             out.write(prefix)
-            shutil.copyfileobj(response, out, length=1024 * 1024)
+            next_report = 128 * 1024**2
+            while chunk := response.read(1024 * 1024):
+                out.write(chunk)
+                if out.tell() >= next_report:
+                    LOG.info("APK 已下载 %d MiB。", out.tell() // 1024**2)
+                    next_report += 128 * 1024**2
         if length and destination.stat().st_size != length:
             raise RuntimeError("Game APK download was incomplete.")
 
@@ -120,28 +136,30 @@ def ensure_game(adb, serial, *, check_only=False, work_dir=None):
     installed = installed_version(adb, serial)
     latest, resources = latest_version()
     result = {"installed": installed, "latest": latest, "resource_version": resources}
-    if version_tuple(installed) == version_tuple(latest):
+    if installed is not None and version_tuple(installed) == version_tuple(latest):
         return dict(result, action="current")
-    if version_tuple(installed) > version_tuple(latest):
+    if installed is not None and version_tuple(installed) > version_tuple(latest):
         raise RuntimeError(f"Installed client {installed} is ahead of live server {latest}.")
     if check_only:
-        return dict(result, action="update_required")
+        return dict(result, action="install_required" if installed is None else "update_required")
 
     if work_dir:
         Path(work_dir).mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="arknights-", dir=work_dir) as temp:
         apk = Path(temp) / "arknights.apk"
         download_apk(apk)
-        # Android checks the expected package, the existing signature and version code.
+        LOG.info("正在把官服客户端安装到所选 MuMu 实例。")
+        # Android enforces the package name and, on upgrades, signature continuity.
         output = adb_command(
             adb, serial, "install", "--no-incremental", "-r", "--pkg", PACKAGE, str(apk), timeout=1200
         )
         if "Success" not in output.splitlines():
             raise RuntimeError(f"Android did not confirm the update: {output.strip()[-1000:]}")
     verified = installed_version(adb, serial)
-    if version_tuple(verified) != version_tuple(latest):
+    if verified is None or version_tuple(verified) != version_tuple(latest):
         raise RuntimeError(f"Installed {verified} but the live server requires {latest}.")
-    return dict(result, action="updated", previous=installed, installed=verified)
+    return dict(result, action="installed" if installed is None else "updated", previous=installed,
+                installed=verified)
 
 
 def main():

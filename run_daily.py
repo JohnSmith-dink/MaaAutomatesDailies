@@ -105,7 +105,7 @@ def start_emulator(settings=None):
 
 def run_module(script, arguments):
     python = Path(sys.executable).with_name("python.exe")
-    command = [python, "-B", "-u", ROOT / script, *arguments]
+    command = [python, "-B", "-u", "-X", "utf8", ROOT / script, *arguments]
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           encoding="utf-8", errors="replace", env=env, cwd=ROOT,
@@ -228,6 +228,11 @@ def run(check):
     LOG.info("Checking the Hypergryph Android client.")
     game = ensure_game(adb, serial, check_only=check, work_dir=STATE / "downloads")
     LOG.info("Arknights client: %s", json.dumps(game, ensure_ascii=False))
+    if game["action"] == "install_required":
+        LOG.info("当前实例尚未安装明日方舟官服，运行日常时将从鹰角官网下载。")
+    if game["action"] == "installed":
+        open_game(adb, serial)
+        raise RuntimeError("明日方舟官服已安装。请在 MuMu 中完成首次资源下载和账号登录，进入首页后再次运行日常。")
     checkpoint = folder / "tasks.json"
     if not check:
         try:

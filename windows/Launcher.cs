@@ -1,0 +1,488 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("MAA 值日生")]
+[assembly: AssemblyProduct("MaaAutomatesDailies")]
+[assembly: AssemblyVersion("0.1.0.0")]
+
+namespace MaaAutomatesDailies
+{
+    internal static class Program
+    {
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
+        [STAThread]
+        private static void Main()
+        {
+            SetProcessDPIAware();
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            string location = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).ToUpperInvariant();
+            string name;
+            using (var sha = SHA256.Create())
+                name = @"Local\MaaAutomatesDailies-" + BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(location)));
+            bool first;
+            using (var mutex = new Mutex(true, name, out first))
+            {
+                if (first) Application.Run(new Launcher());
+                else MessageBox.Show("这个目录的值日生窗口已经打开。", "MAA 值日生", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+    }
+
+    internal sealed class Device
+    {
+        public int index { get; set; }
+        public string name { get; set; }
+        public override string ToString() { return index + "  ·  " + name; }
+    }
+
+    internal sealed class SetupReply
+    {
+        public string maa_dir { get; set; }
+        public string mumu_dir { get; set; }
+        public Device[] instances { get; set; }
+        public string installer { get; set; }
+        public string error { get; set; }
+    }
+
+    internal sealed class Configuration
+    {
+        public string maa_dir { get; set; }
+        public string mumu_dir { get; set; }
+        public int? instance { get; set; }
+    }
+
+    internal sealed class Launcher : Form
+    {
+        private readonly string root = AppDomain.CurrentDomain.BaseDirectory;
+        private string AppFolder { get { return Path.Combine(root, "app"); } }
+        private string Python { get { return Path.Combine(root, "runtime", "python.exe"); } }
+        private string ConfigPath { get { return Path.Combine(AppFolder, "config.local.json"); } }
+
+        private readonly Color ink = Color.FromArgb(30, 48, 50);
+        private readonly Color accent = Color.FromArgb(27, 106, 90);
+        private readonly Color mist = Color.FromArgb(245, 248, 247);
+        private readonly List<Control> controlsDuringIdle = new List<Control>();
+        private readonly JavaScriptSerializer json = new JavaScriptSerializer();
+        private readonly TextBox maa = new TextBox();
+        private readonly TextBox mumu = new TextBox();
+        private readonly ComboBox devices = new ComboBox();
+        private readonly TextBox output = new TextBox();
+        private readonly Label status = new Label();
+        private bool busy;
+        private bool closeWhenDone;
+
+        public Launcher()
+        {
+            SuspendLayout();
+            Font = new Font("Microsoft YaHei UI", 9F);
+            ForeColor = ink;
+            BackColor = Color.White;
+            Text = "MAA 值日生 · 明日方舟";
+            StartPosition = FormStartPosition.CenterScreen;
+            MinimumSize = new Size(650, 475);
+            ClientSize = new Size(775, 540);
+
+            var rows = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(20, 12, 20, 16) };
+            rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            foreach (int height in new[] { 55, 36, 120, 55, 33 })
+                rows.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+            rows.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            Controls.Add(rows);
+
+            var title = Caption("MAA 值日生", 22, true);
+            title.ForeColor = accent;
+            rows.Controls.Add(title, 0, 0);
+            rows.Controls.Add(Caption("安装目录与模拟器", 11, true), 0, 1);
+
+            var settings = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, RowCount = 3, ColumnCount = 4 };
+            settings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 86));
+            settings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            settings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
+            settings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125));
+            for (int i = 0; i < 3; i++) settings.RowStyles.Add(new RowStyle(SizeType.Percent, 33.3333F));
+            rows.Controls.Add(settings, 0, 2);
+            AddPath(settings, 0, "MAA 目录", maa, "下载 MAA…", DownloadMaa);
+            AddPath(settings, 1, "MuMu 目录", mumu, "下载安装器…", DownloadMumu);
+            settings.Controls.Add(Caption("MuMu 实例", 9, false), 0, 2);
+            devices.Dock = DockStyle.Fill;
+            devices.Margin = new Padding(1, 7, 6, 4);
+            devices.DropDownStyle = ComboBoxStyle.DropDown;
+            devices.AccessibleName = "MuMu 实例，可选择名称或输入数字索引";
+            controlsDuringIdle.Add(devices);
+            settings.Controls.Add(devices, 1, 2);
+            settings.Controls.Add(ActionButton("自动检测", "正在检测安装和实例", () => Detect(true)), 2, 2);
+            settings.Controls.Add(ActionButton("保存配置", "正在保存配置", () => { SaveConfig(); return Task.FromResult("配置已保存"); }), 3, 2);
+
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty, Padding = new Padding(0, 6, 0, 0) };
+            var daily = ActionButton("运行日常", "正在运行日常", () => RunDaily(false));
+            daily.Dock = DockStyle.None;
+            daily.FlatStyle = FlatStyle.Flat;
+            daily.BackColor = accent;
+            daily.ForeColor = Color.White;
+            daily.FlatAppearance.BorderColor = accent;
+            daily.Width = 116;
+            actions.Controls.Add(daily);
+            var check = ActionButton("检查配置与版本", "正在检查配置与版本", () => RunDaily(true));
+            check.Dock = DockStyle.None;
+            check.Width = 132;
+            actions.Controls.Add(check);
+            var schedule = ActionButton("设置每日 12:30", "正在设置计划任务", Schedule);
+            schedule.Dock = DockStyle.None;
+            schedule.Width = 136;
+            actions.Controls.Add(schedule);
+            rows.Controls.Add(actions, 0, 3);
+
+            var logBar = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            status.Text = "就绪";
+            status.AutoEllipsis = true;
+            status.TextAlign = ContentAlignment.MiddleLeft;
+            status.Dock = DockStyle.Fill;
+            status.Font = new Font(Font, FontStyle.Bold);
+            var open = new LinkLabel { Text = "打开日志目录", AutoSize = false, Width = 108,
+                Dock = DockStyle.Right, TextAlign = ContentAlignment.MiddleRight, LinkColor = accent, TabStop = true };
+            open.LinkClicked += delegate { OpenLogDirectory(); };
+            logBar.Controls.Add(status);
+            logBar.Controls.Add(open);
+            rows.Controls.Add(logBar, 0, 4);
+            output.Multiline = true;
+            output.WordWrap = false;
+            output.ReadOnly = true;
+            output.ScrollBars = ScrollBars.Both;
+            output.Font = new Font("Consolas", 9F);
+            output.BackColor = mist;
+            output.ForeColor = ink;
+            output.Dock = DockStyle.Fill;
+            output.Margin = new Padding(0, 3, 0, 0);
+            output.AccessibleName = "运行输出";
+            rows.Controls.Add(output, 0, 5);
+            Shown += async delegate
+            {
+                ReadConfig();
+                if (await Execute("正在检测安装和实例", () => Detect(false))) return;
+                Append("可手动浏览目录，安装后再点击“自动检测”。");
+            };
+            FormClosing += OnClosing;
+            AutoScaleDimensions = new SizeF(96, 96);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ResumeLayout(true);
+        }
+
+        private Label Caption(string text, float size, bool bold)
+        {
+            return new Label { Text = text, AutoSize = false, Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty,
+                Font = new Font(Font.FontFamily, size, bold ? FontStyle.Bold : FontStyle.Regular) };
+        }
+
+        private Button ActionButton(string text, string active, Func<Task<string>> action)
+        {
+            var button = new Button { Text = text, Dock = DockStyle.Fill, Height = 32,
+                Margin = new Padding(2, 3, 3, 4), UseVisualStyleBackColor = true };
+            button.Click += async delegate { await Execute(active, action); };
+            controlsDuringIdle.Add(button);
+            return button;
+        }
+
+        private void AddPath(TableLayoutPanel grid, int row, string label, TextBox input, string title, Func<Task<string>> download)
+        {
+            grid.Controls.Add(Caption(label, 9, false), 0, row);
+            input.Dock = DockStyle.Fill;
+            input.Margin = new Padding(1, 7, 6, 4);
+            input.AccessibleName = label;
+            controlsDuringIdle.Add(input);
+            grid.Controls.Add(input, 1, row);
+            grid.Controls.Add(ActionButton("浏览…", "选择目录", async delegate
+            {
+                string path = PickFolder("请选择" + label, input.Text);
+                if (path == null) return "已取消选择";
+                input.Text = path;
+                return await Detect(true);
+            }), 2, row);
+            grid.Controls.Add(ActionButton(title, title, download), 3, row);
+        }
+
+        private string PickFolder(string title, string current)
+        {
+            using (var picker = new FolderBrowserDialog { Description = title, ShowNewFolderButton = true })
+            {
+                if (Directory.Exists(current)) picker.SelectedPath = current;
+                return picker.ShowDialog(this) == DialogResult.OK ? picker.SelectedPath : null;
+            }
+        }
+
+        private int? CurrentIndex()
+        {
+            var device = devices.SelectedItem as Device;
+            if (device != null && devices.Text == device.ToString()) return device.index;
+            int value;
+            return int.TryParse(devices.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out value) && value >= 0
+                ? (int?)value : null;
+        }
+
+        private void ReadConfig()
+        {
+            if (!File.Exists(ConfigPath)) return;
+            try
+            {
+                var cfg = json.Deserialize<Configuration>(File.ReadAllText(ConfigPath, Encoding.UTF8));
+                if (cfg == null) throw new InvalidDataException("空配置");
+                maa.Text = cfg.maa_dir ?? "";
+                mumu.Text = cfg.mumu_dir ?? "";
+                if (cfg.instance.HasValue) devices.Text = cfg.instance.Value.ToString(CultureInfo.InvariantCulture);
+            }
+            catch (Exception ex) { Append("本机配置读取失败：" + ex.Message); }
+        }
+
+        private string InstalledPath(TextBox input, string label, params string[] files)
+        {
+            string value = Environment.ExpandEnvironmentVariables(input.Text.Trim().Trim('"'));
+            if (!Path.IsPathRooted(value) || !Directory.Exists(value))
+                throw new InvalidDataException("请选择已安装的 " + label + " 目录。");
+            string dir = Path.GetFullPath(value);
+            if (label == "MuMu" && !File.Exists(Path.Combine(dir, "mumu-cli.exe")) && Directory.Exists(Path.Combine(dir, "nx_main")))
+                dir = Path.Combine(dir, "nx_main");
+            foreach (string file in files)
+                if (!File.Exists(Path.Combine(dir, file))) throw new FileNotFoundException(label + " 目录中缺少 " + file + "。");
+            input.Text = dir;
+            return dir;
+        }
+
+        private void SaveConfig()
+        {
+            var cfg = new Configuration {
+                maa_dir = InstalledPath(maa, "MAA", "MAA.exe", "MaaCore.dll"),
+                mumu_dir = InstalledPath(mumu, "MuMu", "mumu-cli.exe", "adb.exe"),
+                instance = CurrentIndex()
+            };
+            if (!cfg.instance.HasValue) throw new InvalidDataException("请选择 MuMu 实例，或填写非负整数索引。");
+            string temp = Path.Combine(AppFolder, ".config-" + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                File.WriteAllText(temp, json.Serialize(cfg) + Environment.NewLine, new UTF8Encoding(false));
+                if (File.Exists(ConfigPath)) File.Replace(temp, ConfigPath, null);
+                else File.Move(temp, ConfigPath);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+
+        private async Task<string> Detect(bool useFields)
+        {
+            int? index = CurrentIndex();
+            var args = new List<string> { "detect" };
+            if (useFields && !String.IsNullOrWhiteSpace(maa.Text)) args.AddRange(new[] { "--maa", maa.Text.Trim() });
+            if (useFields && !String.IsNullOrWhiteSpace(mumu.Text)) args.AddRange(new[] { "--mumu", mumu.Text.Trim() });
+            var reply = await Setup(args.ToArray());
+            maa.Text = reply.maa_dir ?? "";
+            mumu.Text = reply.mumu_dir ?? "";
+            devices.Items.Clear();
+            devices.Text = "";
+            Device[] found = reply.instances ?? new Device[0];
+            devices.Items.AddRange(found);
+            var preferred = found.FirstOrDefault(d => d.index == index);
+            if (preferred != null) devices.SelectedItem = preferred;
+            else if (index.HasValue) devices.Text = index.Value.ToString(CultureInfo.InvariantCulture);
+            else if (found.Length > 0) devices.SelectedIndex = 0;
+            if (String.IsNullOrWhiteSpace(maa.Text) || String.IsNullOrWhiteSpace(mumu.Text))
+                return "检测完成，请浏览或下载缺少的软件";
+            return found.Length == 0 ? "未查到实例，可输入 MuMu 的实例索引" : "检测到 " + found.Length + " 个 MuMu 实例";
+        }
+
+        private async Task<string> DownloadMaa()
+        {
+            string dest = PickFolder("选择一个新的或空的 MAA 安装目录", "");
+            if (dest == null) return "已取消下载";
+            var reply = await Setup("download-maa", "--dest", dest);
+            if (!Directory.Exists(reply.maa_dir)) throw new InvalidDataException("下载未返回有效的 MAA 目录。");
+            maa.Text = reply.maa_dir;
+            return "MAA 下载完成，可保存配置";
+        }
+
+        private async Task<string> DownloadMumu()
+        {
+            var reply = await Setup("download-mumu");
+            if (!File.Exists(reply.installer)) throw new FileNotFoundException("未找到下载的 MuMu 安装器。");
+            if (MessageBox.Show(this, "MuMu 官方安装器已下载。\n\n" + reply.installer + "\n\n现在启动安装向导？", "安装 MuMu",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return "MuMu 安装器已保存到 " + reply.installer;
+            Process.Start(new ProcessStartInfo(reply.installer) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(reply.installer) });
+            return "已启动安装向导，安装完成后请点击“自动检测”";
+        }
+
+        private async Task<string> RunDaily(bool check)
+        {
+            SaveConfig();
+            await Command(Python, PythonArgs("run_daily.py", check ? new[] { "--check" } : new string[0]), false);
+            return check ? "配置与版本检查已完成" : "日常执行结束，请查看运行结果";
+        }
+
+        private async Task<string> Schedule()
+        {
+            SaveConfig();
+            string ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+            const string command = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $ErrorActionPreference='Stop'; " +
+                "& (Join-Path (Get-Location) 'register-task.ps1') -PythonPath $env:MAA_LAUNCHER_PYTHON";
+            await Command(ps, new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) }, false);
+            return "已设置每日 12:30（Windows 本地时间）";
+        }
+
+        private string[] PythonArgs(string module, params string[] args)
+        {
+            return new[] { "-B", "-u", "-X", "utf8", Path.Combine(AppFolder, module) }.Concat(args).ToArray();
+        }
+
+        private async Task<SetupReply> Setup(params string[] args)
+        {
+            string last = await Command(Python, PythonArgs("setup_tools.py", args), true);
+            var reply = json.Deserialize<SetupReply>(last);
+            if (reply == null) throw new InvalidDataException("安装工具没有返回结果。");
+            if (!String.IsNullOrEmpty(reply.error)) throw new InvalidDataException(reply.error);
+            return reply;
+        }
+
+        private static string Quote(string arg)
+        {
+            // Windows argv quoting, also handles a quoted directory ending in backslash.
+            var escaped = new StringBuilder("\"");
+            int slashes = 0;
+            foreach (char c in arg)
+            {
+                if (c == '\\') { slashes++; continue; }
+                if (c == '"') escaped.Append('\\', 2 * slashes + 1);
+                else escaped.Append('\\', slashes);
+                escaped.Append(c);
+                slashes = 0;
+            }
+            return escaped.Append('\\', 2 * slashes).Append('"').ToString();
+        }
+
+        private Task<string> Command(string exe, string[] args, bool jsonResult)
+        {
+            return Task.Run(() =>
+            {
+                if (!File.Exists(exe)) throw new FileNotFoundException("运行文件缺失，请完整解压程序包：" + exe);
+                var info = new ProcessStartInfo(exe, String.Join(" ", args.Select(Quote))) {
+                    WorkingDirectory = AppFolder, UseShellExecute = false, CreateNoWindow = true,
+                    StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+                    RedirectStandardOutput = true, RedirectStandardError = true
+                };
+                info.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+                info.EnvironmentVariables["MAA_LAUNCHER_PYTHON"] = Python;
+                using (var process = new Process { StartInfo = info })
+                {
+                    string last = "", error = "";
+                    process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
+                        if (!String.IsNullOrEmpty(e.Data)) { last = e.Data; if (!jsonResult) PostLine(last); }
+                    };
+                    process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) {
+                        if (!String.IsNullOrEmpty(e.Data)) { error = e.Data; PostLine(error); }
+                    };
+                    process.Start();
+                    process.BeginOutputReadLine();
+                    process.BeginErrorReadLine();
+                    process.WaitForExit();
+                    if (process.ExitCode != 0)
+                    {
+                        string reason = String.IsNullOrWhiteSpace(error) ? last : error;
+                        if (jsonResult && last.StartsWith("{"))
+                        {
+                            var result = json.Deserialize<SetupReply>(last);
+                            if (result != null && !String.IsNullOrEmpty(result.error)) reason = result.error;
+                        }
+                        if (args.Contains(Path.Combine(AppFolder, "run_daily.py")) && process.ExitCode == 2)
+                            reason = "另一项日常任务正在运行。";
+                        throw new InvalidOperationException("退出码 " + process.ExitCode + "。" + reason);
+                    }
+                    return last;
+                }
+            });
+        }
+
+        private async Task<bool> Execute(string active, Func<Task<string>> action)
+        {
+            if (busy) return false;
+            busy = true;
+            foreach (var control in controlsDuringIdle) control.Enabled = false;
+            status.ForeColor = accent;
+            status.Text = active + "…";
+            Append(active);
+            bool ok = false;
+            try
+            {
+                status.Text = await action();
+                Append(status.Text);
+                ok = true;
+            }
+            catch (Exception ex)
+            {
+                status.Text = "操作失败";
+                status.ForeColor = Color.Firebrick;
+                Append(ex.Message);
+            }
+            finally
+            {
+                busy = false;
+                foreach (var control in controlsDuringIdle) control.Enabled = true;
+                if (closeWhenDone)
+                {
+                    closeWhenDone = false;
+                    if (ok) Close();
+                    else { WindowState = FormWindowState.Normal; Activate(); }
+                }
+            }
+            return ok;
+        }
+
+        private void PostLine(string value)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke((Action)(() => Append(value))); }
+            catch (InvalidOperationException) { }
+        }
+
+        private void Append(string value)
+        {
+            if (output.TextLength > 90000) output.Text = output.Text.Substring(30000);
+            output.AppendText(value + Environment.NewLine);
+        }
+
+        private void OpenLogDirectory()
+        {
+            try
+            {
+                string logs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"MAA-Daily\logs");
+                Directory.CreateDirectory(logs);
+                Process.Start(new ProcessStartInfo(logs) { UseShellExecute = true });
+            }
+            catch (Exception ex) { Append(ex.Message); }
+        }
+
+        private void OnClosing(object sender, FormClosingEventArgs e)
+        {
+            if (!busy || e.CloseReason != CloseReason.UserClosing) return;
+            e.Cancel = true;
+            if (MessageBox.Show(this, "当前操作正在运行。要最小化窗口，等操作结束后再退出吗？", "MAA 值日生",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            {
+                closeWhenDone = true;
+                WindowState = FormWindowState.Minimized;
+            }
+        }
+    }
+}

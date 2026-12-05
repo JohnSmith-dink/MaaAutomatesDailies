@@ -39,32 +39,47 @@ def sd_rounded_box(px, py, cx, cy, bx, by, r):
     return math.hypot(max(dx, 0.0), max(dy, 0.0)) + min(max(dx, dy), 0.0) - r
 
 
-def sd_oriented_rect(px, py, ax, ay, bx, by, half_w, extend_a=0.0, extend_b=0.0):
-    vx, vy = bx - ax, by - ay
-    length = math.hypot(vx, vy)
-    if length <= 1e-9:
-        return math.hypot(px - ax, py - ay) - half_w
-    ux, uy = vx / length, vy / length
-    # Local coordinates: t along segment, s perpendicular
-    rx, ry = px - ax, py - ay
-    t = rx * ux + ry * uy
-    s = abs(-rx * uy + ry * ux)
-    dt = max(-extend_a - t, t - (length + extend_b))
-    ds = s - half_w
-    return math.hypot(max(dt, 0.0), max(ds, 0.0)) + min(max(dt, ds), 0.0)
+M_POLY_STD = (
+    (14.75, 47.25), (14.75, 16.75), (20.1, 16.75), (33.0, 29.65),
+    (45.9, 16.75), (51.25, 16.75), (51.25, 47.25), (46.75, 47.25),
+    (46.75, 24.45), (33.0, 38.2), (19.25, 24.45), (19.25, 47.25),
+)
+
+M_POLY_16 = (
+    (13.0, 49.0), (13.0, 15.0), (21.5, 15.0), (33.0, 27.5),
+    (44.5, 15.0), (53.0, 15.0), (53.0, 49.0), (45.0, 49.0),
+    (45.0, 25.5), (33.0, 38.5), (21.0, 25.5), (21.0, 49.0),
+)
+
+
+def sd_polygon(px, py, verts):
+    """Exact signed distance to a closed simple polygon (negative inside, positive outside)."""
+    n = len(verts)
+    min_d2 = float("inf")
+    inside = False
+    j = n - 1
+    for i in range(n):
+        xi, yi = verts[i]
+        xj, yj = verts[j]
+        # Winding/even-odd point-in-polygon test
+        if ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / (yj - yi) + xi):
+            inside = not inside
+        # Squared distance to segment (xi,yi)-(xj,yj)
+        vx, vy = xj - xi, yj - yi
+        wx, wy = px - xi, py - yi
+        seg_len2 = vx * vx + vy * vy
+        t = 0.0 if seg_len2 <= 1e-12 else max(0.0, min(1.0, (wx * vx + wy * vy) / seg_len2))
+        dx, dy = wx - t * vx, wy - t * vy
+        d2 = dx * dx + dy * dy
+        if d2 < min_d2:
+            min_d2 = d2
+        j = i
+    dist = math.sqrt(min_d2)
+    return -dist if inside else dist
 
 
 def sd_m_letter(px, py, size):
-    # Coordinates in 0..64 space
-    half_w = (4.0 if size <= 16 else 2.25)  # 8/64 = 2/16 at 16px; 4.5/64 -> half 2.25
-    # Four segments with square end-caps (extend_a/b = half_w) and sharp miter overlaps
-    d1 = sd_oriented_rect(px, py, 17.0, 45.0, 17.0, 19.0, half_w, extend_a=half_w, extend_b=half_w)
-    d2 = sd_oriented_rect(px, py, 17.0, 19.0, 33.0, 35.0, half_w, extend_a=half_w * 0.4, extend_b=half_w * 0.7)
-    d3 = sd_oriented_rect(px, py, 33.0, 35.0, 49.0, 19.0, half_w, extend_a=half_w * 0.7, extend_b=half_w * 0.4)
-    d4 = sd_oriented_rect(px, py, 49.0, 19.0, 49.0, 45.0, half_w, extend_a=half_w, extend_b=half_w)
-    # Clip the top peaks cleanly at y = 19 - half_w so miter doesn't protrude awkwardly
-    d_raw = min(d1, d2, d3, d4)
-    return max(d_raw, (19.0 - half_w) - py, py - (45.0 + half_w), (17.0 - half_w) - px, px - (49.0 + half_w))
+    return sd_polygon(px, py, M_POLY_16 if size <= 16 else M_POLY_STD)
 
 
 def sample_pixel(px64, py64, size):

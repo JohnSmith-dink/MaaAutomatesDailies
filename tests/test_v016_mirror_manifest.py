@@ -136,6 +136,112 @@ class MirrorManifestVerificationTests(unittest.TestCase):
         self.assertIn("github.com/MaaAssistantArknights", asset["fallback_url"])
         self.assertEqual(asset["digest"], "sha256:" + "c" * 64)
 
+    def test_official_and_apply_resources_work_without_github_when_mirror_valid(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        from zipfile import ZipFile
+
+        commit = "d" * 40
+        expected_ts = "2026-12-06 01:00:00.000"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mirror_zip = root / "mirror-res.zip"
+            with ZipFile(mirror_zip, "w") as zf:
+                zf.writestr(f"MaaResource-{commit}/resource/version.json", json.dumps({"last_updated": expected_ts}))
+            zip_bytes = mirror_zip.read_bytes()
+            zip_sha = hashlib.sha256(zip_bytes).hexdigest()
+
+            payload = {
+                "maa_resource": {
+                    "commit": commit,
+                    "last_updated": expected_ts,
+                    "url": f"https://mad.kalts.it/dl/maa-resource/{commit}/MaaResource-{commit}.zip",
+                    "size": len(zip_bytes),
+                    "sha256": zip_sha,
+                }
+            }
+
+            def fake_remote(url):
+                if "github.com" in url or "githubusercontent.com" in url:
+                    raise OSError("GitHub blocked in China")
+                if url == maa_update.PATCH:
+                    return b'{"StartUp":{}}'
+                raise AssertionError(f"Unexpected remote URL: {url}")
+
+            def fake_fetch_file(url, dest, **_kwargs):
+                if "github.com" in url:
+                    raise OSError("GitHub blocked in China")
+                self.assertEqual(url, payload["maa_resource"]["url"])
+                Path(dest).write_bytes(zip_bytes)
+
+            stage = root / "stage"
+            stage.mkdir()
+            (stage / "version.json").write_text(json.dumps({"last_updated": "2026-01-01 00:00:00.000"}), encoding="utf-8")
+            work = root / "work"
+            work.mkdir()
+
+            with mock.patch.object(maa_update, "fetch_verified_manifest", return_value=payload), \
+                 mock.patch.object(maa_update, "remote", side_effect=fake_remote), \
+                 mock.patch.object(maa_update, "fetch_file", side_effect=fake_fetch_file):
+                rev, ts, patch = maa_update.official_resources()
+                self.assertEqual((rev, ts, patch), (commit, expected_ts, b'{"StartUp":{}}'))
+                maa_update.apply_resources(stage, work, rev, ts)
+            self.assertEqual(maa_update.resource_version(stage), expected_ts)
+
+    def test_launcher_redirects_allow_mirror_dl_only(self):
+        from urllib.request import Request
+
+        handler = launcher_update.GitHubRedirects()
+        req = Request("https://mad.kalts.it/dl/mad/v0.16.1/MaaAutomatesDailies-windows-x64.exe")
+        allowed = handler.redirect_request(req, None, 302, "Found", {}, "https://mad.kalts.it/dl/mad/v0.16.1/file.exe")
+        self.assertEqual(allowed.full_url, "https://mad.kalts.it/dl/mad/v0.16.1/file.exe")
+        with self.assertRaises(ValueError):
+            handler.redirect_request(req, None, 302, "Found", {}, "https://mad.kalts.it/private/secret.zip")
+        with self.assertRaises(ValueError):
+            handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/dl/file.exe")
+
+    def test_trusted_rsa4096_public_key_is_embedded_and_prune_keeps_latest_two(self):
+        from datetime import datetime, timezone
+        import os
+        import sys
+        from pathlib import Path
+
+        key = mirror_manifest.TRUSTED_KEYS.get("mad-release-rsa4096-v1")
+        self.assertIsNotNone(key)
+        self.assertEqual(int(key["n"], 16).bit_length(), 4096)
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        import sync_mirror
+
+        class FakeS3:
+            def __init__(self):
+                self.deleted = []
+
+            def list_objects_v2(self, **_kwargs):
+                return {
+                    "Contents": [
+                        {"Key": "public/dl/mad/v0.14.0/a.exe", "LastModified": datetime(2026, 1, 1, tzinfo=timezone.utc)},
+                        {"Key": "public/dl/mad/v0.15.0/a.exe", "LastModified": datetime(2026, 2, 1, tzinfo=timezone.utc)},
+                        {"Key": "public/dl/mad/v0.16.0/a.exe", "LastModified": datetime(2026, 3, 1, tzinfo=timezone.utc)},
+                        {"Key": "public/dl/mad/v0.16.1/a.exe", "LastModified": datetime(2026, 4, 1, tzinfo=timezone.utc)},
+                    ],
+                    "IsTruncated": False,
+                }
+
+            def delete_objects(self, Bucket, Delete):
+                self.deleted.extend(o["Key"] for o in Delete["Objects"])
+
+        s3 = FakeS3()
+        pruned = sync_mirror.prune_old_versions(s3, "b", "public/dl/mad/", "v0.16.1", keep=2)
+        self.assertEqual(set(pruned), {"public/dl/mad/v0.14.0/a.exe", "public/dl/mad/v0.15.0/a.exe"})
+        self.assertEqual(set(s3.deleted), set(pruned))
+
+        # Missing R2 env vars -> exits 0 gracefully
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith(("R2_", "MAD_MANIFEST_"))}
+        with mock.patch.dict(os.environ, clean_env, clear=True):
+            self.assertEqual(sync_mirror.sync_all(), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

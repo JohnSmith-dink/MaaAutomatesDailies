@@ -1014,6 +1014,20 @@ namespace MaaAutomatesDailies
             failureNoticeText.Visibility = Visibility.Collapsed;
             bottomLeft.Children.Add(failureNoticeText);
 
+            var fbLink = new TextBlock {
+                Text = "问题反馈 ›",
+                Foreground = Theme.TextSecondary,
+                FontFamily = Theme.UiFont,
+                FontSize = 11.5,
+                Margin = new Thickness(0, 12, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Cursor = Cursors.Hand
+            };
+            fbLink.MouseEnter += delegate { fbLink.Foreground = Theme.RhodesBlue; };
+            fbLink.MouseLeave += delegate { fbLink.Foreground = Theme.TextSecondary; };
+            fbLink.MouseLeftButtonUp += delegate { OpenFeedbackPage(); };
+            bottomLeft.Children.Add(fbLink);
+
             Grid.SetRow(bottomLeft, 2);
             leftGrid.Children.Add(bottomLeft);
             Grid.SetColumn(leftGrid, 0);
@@ -1223,13 +1237,16 @@ namespace MaaAutomatesDailies
             runBtn.Click += async delegate { await Execute("正在运行日常", () => RunDaily(false), true); };
             var checkBtn = new SolidTileButton("检查配置与版本", TileTone.CharcoalAux) { Margin = new Thickness(0, 0, 6, 0) };
             checkBtn.Click += async delegate { await Execute("正在检查配置与版本", () => RunDaily(true), false); };
-            var openLogsBtn = new SolidTileButton("打开日志目录", TileTone.CharcoalAux);
+            var openLogsBtn = new SolidTileButton("打开日志目录", TileTone.CharcoalAux) { Margin = new Thickness(0, 0, 6, 0) };
             openLogsBtn.Click += delegate { OpenLogDirectory(); };
+            var feedbackBtn = new SolidTileButton("问题反馈 ›", TileTone.CharcoalAux);
+            feedbackBtn.Click += delegate { OpenFeedbackPage(); };
             controlsDuringIdle.Add(runBtn);
             controlsDuringIdle.Add(checkBtn);
             actions.Children.Add(runBtn);
             actions.Children.Add(checkBtn);
             actions.Children.Add(openLogsBtn);
+            actions.Children.Add(feedbackBtn);
             Grid.SetRow(actions, 1);
             detailsDrawer.Children.Add(actions);
 
@@ -2623,6 +2640,15 @@ namespace MaaAutomatesDailies
                 Process.Start(new ProcessStartInfo(logs) { UseShellExecute = true });
             }
             catch (Exception ex) { Append(ex.Message); }
+        }
+
+        private void OpenFeedbackPage()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("https://mad.kalts.it/#feedback") { UseShellExecute = true });
+            }
+            catch (Exception ex) { Append("打开反馈页面失败：" + ex.Message); }
         }
 
         private void OnWindowClosing(object sender, CancelEventArgs e)

@@ -107,7 +107,59 @@ def object_exists(s3, bucket, key, expected_size=None):
         return False
 
 
+def prune_old_versions(s3, bucket, prefix, current_version_dir, keep=2):
+    """Keep the current version folder plus the most recent previous folder (max `keep`), delete older objects."""
+    if not prefix.endswith("/"):
+        prefix += "/"
+    folders = {}
+    token = None
+    while True:
+        params = {"Bucket": bucket, "Prefix": prefix}
+        if token:
+            params["ContinuationToken"] = token
+        resp = s3.list_objects_v2(**params)
+        for obj in resp.get("Contents", []):
+            key = obj["Key"]
+            rest = key[len(prefix):]
+            if "/" not in rest:
+                continue
+            folder = rest.split("/", 1)[0]
+            mtime = obj.get("LastModified")
+            entry = folders.setdefault(folder, {"keys": [], "latest": mtime})
+            entry["keys"].append(key)
+            if mtime is not None and (entry["latest"] is None or mtime > entry["latest"]):
+                entry["latest"] = mtime
+        if not resp.get("IsTruncated"):
+            break
+        token = resp.get("NextContinuationToken")
+
+    keep_set = {current_version_dir}
+    others = [
+        (f, info["latest"])
+        for f, info in folders.items()
+        if f != current_version_dir
+    ]
+    others.sort(key=lambda item: item[1] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+    for folder, _ in others[:max(0, keep - 1)]:
+        keep_set.add(folder)
+
+    to_delete = []
+    for folder, info in folders.items():
+        if folder not in keep_set:
+            to_delete.extend(info["keys"])
+
+    for i in range(0, len(to_delete), 1000):
+        batch = [{"Key": k} for k in to_delete[i:i + 1000]]
+        s3.delete_objects(Bucket=bucket, Delete={"Objects": batch, "Quiet": True})
+    return to_delete
+
+
 def sync_all():
+    required_env = ("R2_ENDPOINT", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "MAD_MANIFEST_PRIVATE_KEY")
+    missing = [name for name in required_env if not os.environ.get(name, "").strip()]
+    if missing:
+        print(f"Mirror sync skipped: missing environment variables {', '.join(missing)}.")
+        return 0
     bucket = os.environ["R2_BUCKET"]
     priv_pem = os.environ["MAD_MANIFEST_PRIVATE_KEY"]
     s3 = r2_client()
@@ -205,7 +257,12 @@ def sync_all():
         Body=json.dumps(signed, ensure_ascii=False, indent=2).encode("utf-8"),
         ContentType="application/json; charset=utf-8",
     )
-    print(f"Synced manifest for MAD v{mad_ver}, MAA {maa_tag}, MaaResource {res_commit[:8]}.")
+    pruned = []
+    pruned.extend(prune_old_versions(s3, bucket, "public/dl/mad/", mad_tag, keep=2))
+    pruned.extend(prune_old_versions(s3, bucket, "public/dl/maa/", maa_tag, keep=2))
+    pruned.extend(prune_old_versions(s3, bucket, "public/dl/maa-resource/", res_commit, keep=2))
+    print(f"Synced manifest for MAD v{mad_ver}, MAA {maa_tag}, MaaResource {res_commit[:8]}; pruned {len(pruned)} old objects.")
+    return 0
 
 
 def main():

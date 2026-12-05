@@ -159,24 +159,25 @@ namespace MaaAutomatesDailies
             blueBar.Freeze();
             group.Children.Add(new GeometryDrawing(RhodesBlue, null, blueBar));
 
-            // Centered cold-white polyline M: (17,45) -> (17,19) -> (33,35) -> (49,19) -> (49,45)
+            // Centered closed sharp cold-white polygon M (flat top shoulders, flat feet, sharp center V)
             var mGeo = new StreamGeometry();
             using (var ctx = mGeo.Open())
             {
-                ctx.BeginFigure(new Point(17, 45), false, false);
-                ctx.LineTo(new Point(17, 19), true, false);
-                ctx.LineTo(new Point(33, 35), true, false);
-                ctx.LineTo(new Point(49, 19), true, false);
-                ctx.LineTo(new Point(49, 45), true, false);
+                ctx.BeginFigure(new Point(14.75, 47.25), true, true);
+                ctx.LineTo(new Point(14.75, 16.75), true, false);
+                ctx.LineTo(new Point(20.1, 16.75), true, false);
+                ctx.LineTo(new Point(33.0, 29.65), true, false);
+                ctx.LineTo(new Point(45.9, 16.75), true, false);
+                ctx.LineTo(new Point(51.25, 16.75), true, false);
+                ctx.LineTo(new Point(51.25, 47.25), true, false);
+                ctx.LineTo(new Point(46.75, 47.25), true, false);
+                ctx.LineTo(new Point(46.75, 24.45), true, false);
+                ctx.LineTo(new Point(33.0, 38.2), true, false);
+                ctx.LineTo(new Point(19.25, 24.45), true, false);
+                ctx.LineTo(new Point(19.25, 47.25), true, false);
             }
             mGeo.Freeze();
-            var mPen = new Pen(HeroSlab, 4.5) {
-                StartLineCap = PenLineCap.Square,
-                EndLineCap = PenLineCap.Square,
-                LineJoin = PenLineJoin.Miter
-            };
-            mPen.Freeze();
-            group.Children.Add(new GeometryDrawing(null, mPen, mGeo));
+            group.Children.Add(new GeometryDrawing(HeroSlab, null, mGeo));
 
             var img = new DrawingImage(group);
             img.Freeze();

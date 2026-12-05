@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+$')]
-    [string] $Version = 'v0.16.0'
+    [string] $Version = 'v0.16.1'
 )
 
 $ErrorActionPreference = 'Stop'

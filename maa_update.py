@@ -101,6 +101,18 @@ def release_info():
 
 
 def official_resources():
+    payload = fetch_verified_manifest()
+    if payload and isinstance(payload.get("maa_resource"), dict):
+        res = payload["maa_resource"]
+        commit = res.get("commit")
+        timestamp = res.get("last_updated")
+        if (isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit)
+                and isinstance(timestamp, str)
+                and re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}", timestamp)):
+            patch = remote(PATCH)
+            if not isinstance(json.loads(patch), dict):
+                raise ValueError("Invalid official task patch")
+            return commit, timestamp, patch
     try:
         commit = json.loads(remote(f"{GITHUB}/MaaResource/commits/main"))["sha"]
     except HTTPError as exc:

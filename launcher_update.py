@@ -50,9 +50,11 @@ class GitHubRedirects(HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         target = urlsplit(newurl)
-        if (req.full_url == LATEST_API or target.scheme != "https"
-                or target.netloc.lower() not in ASSET_HOSTS or target.fragment):
-            raise ValueError("GitHub 下载跳转到了未获准的地址。")
+        host = target.netloc.lower()
+        allowed_mirror = (host == MIRROR_HOST and target.path.startswith("/dl/") and ".." not in target.path)
+        allowed_github = (host in ASSET_HOSTS)
+        if req.full_url == LATEST_API or target.scheme != "https" or target.fragment or not (allowed_github or allowed_mirror):
+            raise ValueError("下载跳转到了未获准的地址。")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 

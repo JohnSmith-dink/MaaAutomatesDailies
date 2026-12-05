@@ -21,9 +21,29 @@ MAX_MANIFEST_BYTES = 512 * 1024
 SHA256_DIGEST_INFO_PREFIX = bytes.fromhex("3031300d060960864801650304020105000420")
 
 # Trusted RSA-4096 public keys (hex modulus n, public exponent e).
-# Maintainer populates "mad-release-rsa4096-v1" after running `python scripts/sync_mirror.py --keygen`.
-# Until a valid key is configured, fetch_verified_manifest() returns None and callers fall back to GitHub.
-TRUSTED_KEYS = {}
+TRUSTED_KEYS = {
+    "mad-release-rsa4096-v1": {
+        "n": (
+            "967e68aed0bd861950cb162191e99da1082fe94f22018731088a1e2c8c3c25d3"
+            "5071a880dd79a610eaa1a58e6f4ca2289ccf8b9c5192fa54e1459c1d24e75478"
+            "7ccf09c95a38c67756293f82ca89187355a3e3f9a4f93e66d9fbde934512a36a"
+            "b53ff11d8ce2bb635f806337ad88e6113766a5a9e033f73955bf132db060f01f"
+            "c0c91b1a424b47409c1092e138b67d0eb03dbfc63e98e43a7a85b04abaf28878"
+            "e8c17529993e18caeaf4290aaf9db645427bfcc68bc34797ae7c9a4d0b600824"
+            "8b9e868406a55b6e1c37caa016d611a933881f770561332fbc3f5ff7237b8f8e"
+            "36a3a6576f8d22824f37531724d6cb05c14ae777e5cf5e9c5dcc8999847c6e8a"
+            "e68566e675e600944137b90e3f19c12cfa2698574db7da3779d7cd9c43ed5c9c"
+            "c5f118bbd17878b964438634167f6ee90e9fd9d397b0e196258cd04244c9e2f5"
+            "998b0f78c316e53f9c1f0685bcfe900b3d80f0247b74046b1cc72f287c22df3b"
+            "74b63e1fa18c4ba6194d5f615e7b7cd7ae1b98cbf8cfe811a039820f38e69915"
+            "cf2a2b23c8f296e6de80ed81ebff540a002511fc4071953dcb76187198e9202c"
+            "bf14b74688f7c74482a97dd1b481114fe0aed3811427017d82c5fa57240c1f96"
+            "35dbe7bb528e29240f77e828a8a69081147967fd0c63819d4d29dc41bdf87e5e"
+            "cdad715e075fd3b843938f3e2c2816a96146be6049f679e07a5136f86bebfe13"
+        ),
+        "e": 65537,
+    }
+}
 
 
 def canonical_payload_bytes(payload):

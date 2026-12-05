@@ -145,6 +145,40 @@ def install_folder(path, kind):
         return None
 
 
+def detect_arknights_installed(directory, index, running):
+    """Best-effort check whether Arknights (Official) is installed on an instance."""
+    if running:
+        try:
+            result = subprocess.run(
+                [directory / "mumu-cli.exe", "control", "-v", str(index), "app", "info", "-i", "com.hypergryph.arknights"],
+                capture_output=True, encoding="utf-8", errors="replace",
+                timeout=8, creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            if result.returncode == 0:
+                text = (result.stdout or "").strip()
+                if text:
+                    try:
+                        parsed = json.loads(text.lstrip("\ufeff"))
+                        if isinstance(parsed, dict):
+                            entry = parsed.get(str(index), parsed)
+                            if isinstance(entry, dict):
+                                if entry.get("error_code") not in (None, 0, "0") or entry.get("errcode") not in (None, 0, "0"):
+                                    return False
+                                if entry.get("version") or entry.get("app_name") or entry.get("package_name") == "com.hypergryph.arknights":
+                                    return True
+                    except ValueError:
+                        if "com.hypergryph.arknights" in text:
+                            return True
+                return False
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    # Fallback for stopped instances: if this tool has previously recorded runs for it, it has Arknights.
+    runs_dir = STATE_DIR / "runs" / f"mumu-{index}"
+    if runs_dir.is_dir() and any(runs_dir.iterdir()):
+        return True
+    return None
+
+
 def list_instances(directory, *, timeout=60):
     result = subprocess.run([directory / "mumu-cli.exe", "info", "-v", "all"],
                             capture_output=True, encoding="utf-8", errors="replace",
@@ -175,7 +209,14 @@ def list_instances(directory, *, timeout=60):
             index = int(raw_index)
             if index in instances:
                 raise ValueError(f"重复的实例编号：{index}")
-            instances[index] = {"index": index, "name": str(device.get("name") or f"MuMu {index}")}
+            running = bool(device.get("is_process_started") or device.get("is_android_started"))
+            has_arknights = detect_arknights_installed(directory, index, running)
+            instances[index] = {
+                "index": index,
+                "name": str(device.get("name") or f"MuMu {index}"),
+                "running": running,
+                "has_arknights": has_arknights,
+            }
         return [instances[index] for index in sorted(instances)]
     except (ValueError, TypeError) as exc:
         raise RuntimeError(f"MuMu 实例列表格式异常：{exc}") from exc

@@ -19,12 +19,14 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.12.0.0")]
+[assembly: AssemblyVersion("0.13.0.0")]
 
 namespace MaaAutomatesDailies
 {
     internal static class Program
     {
+        internal const string ProductDisplayName = "MaaAutomatesDailies";
+
         [DllImport("user32.dll")]
         private static extern bool SetProcessDPIAware();
 
@@ -71,7 +73,7 @@ namespace MaaAutomatesDailies
             {
                 if (first) Application.Run(new Launcher(installation != null));
                 else if (args.Length == 1 && args[0] == "--from-notification") OpenWhenReady();
-                else MessageBox.Show("启动器窗口已经打开了。", "MaaAutomatesDailies", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else MessageBox.Show("启动器窗口已经打开了。", ProductDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
 
@@ -113,7 +115,24 @@ namespace MaaAutomatesDailies
     {
         public int index { get; set; }
         public string name { get; set; }
+        public bool running { get; set; }
+        public bool? has_arknights { get; set; }
         public override string ToString() { return index + "  ·  " + name; }
+        public string PickerLabel()
+        {
+            string gameText = has_arknights.HasValue
+                ? (has_arknights.Value ? "已装明日方舟" : "未装明日方舟")
+                : "未检测游戏";
+            string stateText = running ? "运行中" : "未运行";
+            return name + "（" + gameText + " · " + stateText + "）";
+        }
+    }
+
+    internal sealed class PickerItem
+    {
+        internal readonly Device Device;
+        internal PickerItem(Device device) { Device = device; }
+        public override string ToString() { return Device.PickerLabel(); }
     }
 
     internal sealed class SetupReply
@@ -359,7 +378,7 @@ namespace MaaAutomatesDailies
             Font = new Font("Microsoft YaHei UI", 9F);
             ForeColor = ink;
             BackColor = Color.White;
-            Text = "MaaAutomatesDailies · 明日方舟";
+            Text = Program.ProductDisplayName + " · 明日方舟";
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(640, 355);
             ClientSize = new Size(700, 340);
@@ -373,10 +392,10 @@ namespace MaaAutomatesDailies
             rows.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 4: Advanced details
             Controls.Add(rows);
 
-            var title = Caption("MaaAutomatesDailies", 21, true);
+            var title = Caption(Program.ProductDisplayName, 21, true);
             title.ForeColor = accent;
             rows.Controls.Add(title, 0, 0);
-            var subtitle = Caption("到点更新 MAA 和游戏，跑完日常后关闭模拟器。", 9, false);
+            var subtitle = Caption("每天自动帮你清完明日方舟日常，账号只在你自己的电脑上。", 9, false);
             subtitle.ForeColor = muted;
             rows.Controls.Add(subtitle, 0, 1);
 
@@ -1730,6 +1749,15 @@ namespace MaaAutomatesDailies
 
         private bool ChooseManagedInstance()
         {
+            var all = devices.Items.Cast<Device>().ToArray();
+            var withGame = all.Where(d => d.has_arknights == true).ToArray();
+            if (withGame.Length == 1)
+            {
+                devices.SelectedItem = withGame[0];
+                RememberInstance(withGame[0].index);
+                return true;
+            }
+
             using (var dialog = new Form())
             {
                 dialog.Text = "选择模拟器";
@@ -1739,29 +1767,108 @@ namespace MaaAutomatesDailies
                 dialog.MaximizeBox = dialog.MinimizeBox = false;
                 dialog.ShowInTaskbar = false;
                 dialog.AutoScaleMode = AutoScaleMode.Font;
-                dialog.ClientSize = new Size(440, 155);
-                var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(14), ColumnCount = 1, RowCount = 3 };
+                dialog.ClientSize = new Size(480, 240);
+                var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(14), ColumnCount = 1, RowCount = 4 };
                 layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
                 layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
                 layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 39));
-                var prompt = chosenInstance.HasValue ? "上次选的模拟器未找到，请选择本次要托管的游戏所在模拟器。" : "请选择游戏账号所在的模拟器，以后会自动使用这个选择。";
+
+                var prompt = chosenInstance.HasValue
+                    ? "上次选的模拟器未找到。你的游戏在哪个模拟器里？以后会自动使用这个选择。"
+                    : "你的游戏在哪个模拟器里？以后会自动使用这个选择。";
                 layout.Controls.Add(Caption(prompt, 9, false), 0, 0);
-                var choices = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "目标模拟器" };
-                choices.Items.AddRange(devices.Items.Cast<Device>().ToArray());
+
+                var choices = new ListBox {
+                    Dock = DockStyle.Fill, IntegralHeight = false, ItemHeight = 26,
+                    AccessibleName = "目标模拟器"
+                };
+                foreach (var d in all) choices.Items.Add(new PickerItem(d));
                 layout.Controls.Add(choices, 0, 1);
-                var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-                var cancel = new Button { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
-                var use = new Button { Text = "继续托管", AutoSize = true, DialogResult = DialogResult.OK, Enabled = false };
-                choices.SelectedIndexChanged += delegate { use.Enabled = choices.SelectedIndex >= 0; };
-                buttons.Controls.Add(cancel);
-                buttons.Controls.Add(use);
-                layout.Controls.Add(buttons, 0, 2);
+
+                var previewNote = new Label {
+                    Dock = DockStyle.Fill, ForeColor = muted, TextAlign = ContentAlignment.MiddleLeft, Text = ""
+                };
+                layout.Controls.Add(previewNote, 0, 2);
+
+                var buttons = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 2, RowCount = 1 };
+                buttons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                buttons.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+                var previewBtn = new Button { Text = "打开看看", Width = 96, Height = 30, UseVisualStyleBackColor = true, Enabled = false };
+                var rightBtns = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty };
+                var cancel = new Button { Text = "取消", Width = 76, Height = 30, DialogResult = DialogResult.Cancel, UseVisualStyleBackColor = true };
+                var use = new Button {
+                    Text = "继续托管", Width = 96, Height = 30, DialogResult = DialogResult.OK, Enabled = false,
+                    FlatStyle = FlatStyle.Flat, BackColor = accent, ForeColor = Color.White
+                };
+                use.FlatAppearance.BorderColor = accent;
+
+                choices.SelectedIndexChanged += delegate {
+                    bool hasSel = choices.SelectedIndex >= 0;
+                    use.Enabled = hasSel;
+                    previewBtn.Enabled = hasSel;
+                };
+
+                previewBtn.Click += async delegate {
+                    var item = choices.SelectedItem as PickerItem;
+                    if (item == null) return;
+                    previewBtn.Enabled = false;
+                    previewNote.ForeColor = muted;
+                    previewNote.Text = "正在打开选中的模拟器窗口…";
+                    try
+                    {
+                        string dir = InstalledPath(mumu, "MuMu", "mumu-cli.exe", "adb.exe");
+                        string cli = Path.Combine(dir, "mumu-cli.exe");
+                        string inst = item.Device.index.ToString(CultureInfo.InvariantCulture);
+                        await Task.Run(() => {
+                            using (var p = Process.Start(new ProcessStartInfo(cli, "control -v " + inst + " launch") {
+                                UseShellExecute = false, CreateNoWindow = true
+                            })) { if (p != null) p.WaitForExit(15000); }
+                            using (var p = Process.Start(new ProcessStartInfo(cli, "control -v " + inst + " show_window") {
+                                UseShellExecute = false, CreateNoWindow = true
+                            })) { if (p != null) p.WaitForExit(10000); }
+                        });
+                        if (!dialog.IsDisposed)
+                        {
+                            previewNote.ForeColor = accent;
+                            previewNote.Text = "已尝试打开「" + item.Device.name + "」，确认后点继续托管。";
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Append("打开模拟器预览失败：" + ex.Message);
+                        if (!dialog.IsDisposed)
+                        {
+                            previewNote.ForeColor = danger;
+                            previewNote.Text = "未能自动打开该模拟器，请手动查看。";
+                        }
+                    }
+                    finally
+                    {
+                        if (!dialog.IsDisposed) previewBtn.Enabled = choices.SelectedIndex >= 0;
+                    }
+                };
+
+                // Default-select the first emulator that has Arknights installed
+                if (withGame.Length > 0)
+                {
+                    int idx = Array.IndexOf(all, withGame[0]);
+                    if (idx >= 0) choices.SelectedIndex = idx;
+                }
+
+                rightBtns.Controls.Add(cancel);
+                rightBtns.Controls.Add(use);
+                buttons.Controls.Add(previewBtn, 0, 0);
+                buttons.Controls.Add(rightBtns, 1, 0);
+                layout.Controls.Add(buttons, 0, 3);
                 dialog.Controls.Add(layout);
                 dialog.AcceptButton = use;
                 dialog.CancelButton = cancel;
                 if (dialog.ShowDialog(this) != DialogResult.OK) return false;
-                var selected = (Device)choices.SelectedItem;
+                var selected = ((PickerItem)choices.SelectedItem).Device;
                 devices.SelectedItem = selected;
                 RememberInstance(selected.index);
                 return true;

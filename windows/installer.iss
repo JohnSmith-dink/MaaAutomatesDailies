@@ -1,4 +1,5 @@
 #define Product "MaaAutomatesDailies"
+#define DisplayName "MaaAutomatesDailies"
 
 [Setup]
 AppId={{36F9E40B-13D5-4DAC-A7DE-11A34A7311B7}
@@ -40,10 +41,11 @@ Source: "{#Payload}\app\daily_tasks.json"; DestDir: "{app}\app"; Flags: onlyifdo
 Source: "{#Payload}\{#Product}.exe"; DestDir: "{app}"; Flags: replacesameversion
 
 [Icons]
-Name: "{userprograms}\{#Product}"; Filename: "{app}\{#Product}.exe"; WorkingDir: "{app}"; AppUserModelID: "MaaAutomatesDailies.Launcher"; AppUserModelToastActivatorCLSID: "E45F7000-A0DA-4C54-B13D-FC7E342BA801"
+Name: "{userprograms}\{#DisplayName}"; Filename: "{app}\{#Product}.exe"; WorkingDir: "{app}"; AppUserModelID: "MaaAutomatesDailies.Launcher"; AppUserModelToastActivatorCLSID: "E45F7000-A0DA-4C54-B13D-FC7E342BA801"
+Name: "{userdesktop}\{#DisplayName}"; Filename: "{app}\{#Product}.exe"; WorkingDir: "{app}"; Check: ShouldCreateDesktopShortcut
 
 [Registry]
-Root: HKCU; Subkey: "Software\Classes\AppUserModelId\MaaAutomatesDailies.Launcher"; ValueType: string; ValueName: "DisplayName"; ValueData: "{#Product}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\MaaAutomatesDailies.Launcher"; ValueType: string; ValueName: "DisplayName"; ValueData: "{#DisplayName}"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\MaaAutomatesDailies.Launcher"; ValueType: string; ValueName: "CustomActivator"; ValueData: "{{E45F7000-A0DA-4C54-B13D-FC7E342BA801}"
 Root: HKCU; Subkey: "Software\Classes\maaautomatesdailies"; ValueType: string; ValueData: "URL:MaaAutomatesDailies"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\maaautomatesdailies"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
@@ -59,6 +61,17 @@ Filename: "{app}\{#Product}.exe"; WorkingDir: "{app}"; Flags: nowait skipifsilen
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\app\register-task.ps1"" -UnregisterThisInstallation"; Flags: runhidden waituntilterminated; RunOnceId: "UnregisterThisInstallation"
 
 [Code]
+function ShouldCreateDesktopShortcut: Boolean;
+begin
+  Result := not RegValueExists(HKCU, 'Software\MaaAutomatesDailies', 'DesktopShortcutOffered');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    RegWriteDWordValue(HKCU, 'Software\MaaAutomatesDailies', 'DesktopShortcutOffered', 1);
+end;
+
 procedure CurPageChanged(CurPageID: Integer);
 begin
   { Inno keeps the Ready page when no earlier page was shown. Queue the

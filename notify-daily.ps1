@@ -7,7 +7,7 @@ param(
     [string] $Ticket,
     [switch] $FallbackShown,
     [ValidateSet('Config','Maa','Emulator','Game','Home','StartUp','Tasks','Resources','Shutdown','Device',
-                 'Fight','Recruit','Infrast','Mall','Award','Visit')][string] $Stage = 'Tasks'
+                 'Resolution','Fight','Recruit','Infrast','Mall','Award','Visit')][string] $Stage = 'Tasks'
 )
 
 $ErrorActionPreference = 'Stop'

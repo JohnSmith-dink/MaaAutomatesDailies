@@ -19,7 +19,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.10.0.0")]
+[assembly: AssemblyVersion("0.11.0.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -306,6 +306,12 @@ namespace MaaAutomatesDailies
         private readonly Button failureExportButton = new Button();
         private readonly Label failureNoticeLabel = new Label();
         private readonly TableLayoutPanel attentionCheckin = new TableLayoutPanel();
+        // State D sub-state: Waiting for in-window login
+        private readonly TableLayoutPanel panelLoginWait = new TableLayoutPanel();
+        private readonly Panel loginSchematicPanel = new Panel();
+        private readonly Label loginWaitStatusLabel = new Label();
+        private readonly Button loginDoneButton = new Button();
+        private readonly Button loginCancelButton = new Button();
 
         // Runtime state
         private LauncherStatus latestStatus;
@@ -318,6 +324,8 @@ namespace MaaAutomatesDailies
         private string sessionFailureKind;
         private string failureActionMode = "retry";
         private bool editingTime;
+        private bool waitingForLogin;
+        private string loginProbeFile;
 
         private bool advanced, detectionStarted;
         private int? chosenInstance;
@@ -381,11 +389,13 @@ namespace MaaAutomatesDailies
             BuildStateB();
             BuildStateC();
             BuildStateD();
+            BuildLoginWaitPanel();
 
             homeHost.Controls.Add(panelUnmanaged);
             homeHost.Controls.Add(panelRunning);
             homeHost.Controls.Add(panelManaged);
             homeHost.Controls.Add(panelAttention);
+            homeHost.Controls.Add(panelLoginWait);
             rows.Controls.Add(homeHost, 0, 2);
 
             // Links row
@@ -745,6 +755,223 @@ namespace MaaAutomatesDailies
             panelAttention.Controls.Add(attentionCheckin, 0, 3);
         }
 
+        private void BuildLoginWaitPanel()
+        {
+            panelLoginWait.Dock = DockStyle.Fill;
+            panelLoginWait.BackColor = mist;
+            panelLoginWait.Padding = new Padding(12, 10, 12, 8);
+            panelLoginWait.ColumnCount = 2;
+            panelLoginWait.RowCount = 1;
+            panelLoginWait.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 266));
+            panelLoginWait.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            panelLoginWait.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            panelLoginWait.Paint += delegate(object s, PaintEventArgs e) {
+                using (var pen = new Pen(Color.FromArgb(196, 218, 212)))
+                    e.Graphics.DrawRectangle(pen, 0, 0, panelLoginWait.Width - 1, panelLoginWait.Height - 1);
+            };
+
+            // Left: simplified wireframe schematic + daytime theme hint underneath
+            var left = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 1, RowCount = 2 };
+            left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            left.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+
+            loginSchematicPanel.Dock = DockStyle.Fill;
+            loginSchematicPanel.Margin = new Padding(0, 0, 0, 2);
+            loginSchematicPanel.BackColor = Color.FromArgb(236, 241, 243);
+            loginSchematicPanel.Paint += PaintHomeSchematic;
+            left.Controls.Add(loginSchematicPanel, 0, 0);
+
+            var themeHint = new Label {
+                Dock = DockStyle.Fill,
+                Text = "如果游戏是夜间主题，请切到日间主题",
+                Font = new Font(Font.FontFamily, 8F, FontStyle.Regular),
+                ForeColor = muted,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Margin = Padding.Empty
+            };
+            left.Controls.Add(themeHint, 0, 1);
+            panelLoginWait.Controls.Add(left, 0, 0);
+
+            // Right: instructions, live probe status, buttons
+            var right = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(12, 2, 0, 0), ColumnCount = 1, RowCount = 4 };
+            right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+
+            var titleLbl = new Label {
+                Dock = DockStyle.Fill,
+                Text = "请登录游戏账号",
+                Font = new Font(Font.FontFamily, 11F, FontStyle.Bold),
+                ForeColor = accent,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Margin = Padding.Empty
+            };
+            right.Controls.Add(titleLbl, 0, 0);
+
+            var guideLbl = new Label {
+                Dock = DockStyle.Fill,
+                Text = "在模拟器里登录游戏，关掉公告，停在这个画面就行",
+                Font = new Font(Font.FontFamily, 9.5F, FontStyle.Regular),
+                ForeColor = ink,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Margin = Padding.Empty
+            };
+            right.Controls.Add(guideLbl, 0, 1);
+
+            loginWaitStatusLabel.Dock = DockStyle.Fill;
+            loginWaitStatusLabel.Font = new Font(Font.FontFamily, 8.5F, FontStyle.Regular);
+            loginWaitStatusLabel.ForeColor = muted;
+            loginWaitStatusLabel.TextAlign = ContentAlignment.MiddleLeft;
+            loginWaitStatusLabel.Text = "正在打开模拟器和游戏…";
+            loginWaitStatusLabel.Margin = Padding.Empty;
+            right.Controls.Add(loginWaitStatusLabel, 0, 2);
+
+            var btnRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
+            loginDoneButton.Text = "我已经到首页了";
+            loginDoneButton.Width = 136;
+            loginDoneButton.Height = 32;
+            loginDoneButton.Margin = new Padding(0, 4, 8, 0);
+            loginDoneButton.FlatStyle = FlatStyle.Flat;
+            loginDoneButton.BackColor = accent;
+            loginDoneButton.ForeColor = Color.White;
+            loginDoneButton.FlatAppearance.BorderColor = accent;
+            loginDoneButton.Click += delegate { TriggerLoginProbe("probe"); };
+            btnRow.Controls.Add(loginDoneButton);
+
+            loginCancelButton.Text = "取消";
+            loginCancelButton.Width = 72;
+            loginCancelButton.Height = 32;
+            loginCancelButton.Margin = new Padding(0, 4, 0, 0);
+            loginCancelButton.UseVisualStyleBackColor = true;
+            loginCancelButton.Click += delegate { TriggerLoginProbe("cancel"); };
+            btnRow.Controls.Add(loginCancelButton);
+
+            right.Controls.Add(btnRow, 0, 3);
+            panelLoginWait.Controls.Add(right, 1, 0);
+        }
+
+        private void PaintHomeSchematic(object sender, PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            int w = loginSchematicPanel.ClientSize.Width;
+            int h = loginSchematicPanel.ClientSize.Height;
+            if (w < 60 || h < 40) return;
+
+            // Background frame (simplified daytime home screen wireframe)
+            using (var bg = new SolidBrush(Color.FromArgb(242, 245, 247)))
+            using (var border = new Pen(Color.FromArgb(180, 194, 198)))
+            {
+                g.FillRectangle(bg, 0, 0, w - 1, h - 1);
+                g.DrawRectangle(border, 0, 0, w - 1, h - 1);
+            }
+
+            // Top bar icons (settings / notice / mail) & currency placeholders
+            using (var topFill = new SolidBrush(Color.FromArgb(222, 229, 233)))
+            using (var topBorder = new Pen(Color.FromArgb(188, 198, 203)))
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    var r = new Rectangle(8 + i * 16, 7, 12, 10);
+                    g.FillRectangle(topFill, r);
+                    g.DrawRectangle(topBorder, r);
+                }
+                for (int i = 0; i < 3; i++)
+                {
+                    var r = new Rectangle(w - 118 + i * 37, 7, 32, 10);
+                    g.FillRectangle(topFill, r);
+                    g.DrawRectangle(topBorder, r);
+                }
+            }
+
+            // Left-side operator silhouette box + level badge
+            var opBox = new Rectangle(12, 26, (int)(w * 0.38), h - 38);
+            using (var opFill = new SolidBrush(Color.FromArgb(230, 236, 239)))
+            using (var opPen = new Pen(Color.FromArgb(192, 204, 208)))
+            using (var textBrush = new SolidBrush(Color.FromArgb(128, 142, 146)))
+            using (var smallFont = new Font(Font.FontFamily, 7.5F, FontStyle.Regular))
+            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            {
+                opPen.DashStyle = System.Drawing.Drawing2D.DashStyle.Dash;
+                g.FillRectangle(opFill, opBox);
+                g.DrawRectangle(opPen, opBox);
+                g.DrawString("干员立绘区", smallFont, textBrush, opBox, sf);
+            }
+
+            // Right-side menu wireframe
+            int rx = (int)(w * 0.46);
+            int rw = w - rx - 10;
+
+            // Highlighted "终端" card (primary visual anchor for home screen)
+            var terminalRect = new Rectangle(rx, 26, rw, 44);
+            using (var termFill = new SolidBrush(Color.FromArgb(223, 243, 237)))
+            using (var termPen = new Pen(accent, 2F))
+            using (var termTitleBrush = new SolidBrush(accent))
+            using (var termSubBrush = new SolidBrush(ink))
+            using (var termFont = new Font(Font.FontFamily, 10.5F, FontStyle.Bold))
+            using (var badgeFont = new Font(Font.FontFamily, 7.5F, FontStyle.Regular))
+            using (var sfLeft = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center })
+            using (var sfRight = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center })
+            {
+                g.FillRectangle(termFill, terminalRect);
+                g.DrawRectangle(termPen, terminalRect);
+                g.DrawString("终 端", termFont, termTitleBrush, new Rectangle(rx + 10, 26, rw - 20, 44), sfLeft);
+                g.DrawString("← 看到这里即可", badgeFont, termSubBrush, new Rectangle(rx + 10, 26, rw - 8, 44), sfRight);
+            }
+
+            // Lower wireframe tiles: 编队 / 干员 / 采购中心 / 基建
+            int tileY1 = 76;
+            int tileH = Math.Max(22, (h - tileY1 - 14) / 2);
+            int halfW = (rw - 6) / 2;
+            string[,] labels = new string[,] { { "编队", "干员" }, { "采购中心", "基建" } };
+            using (var tileFill = new SolidBrush(Color.FromArgb(228, 234, 237)))
+            using (var tilePen = new Pen(Color.FromArgb(184, 196, 201)))
+            using (var tileText = new SolidBrush(Color.FromArgb(100, 114, 118)))
+            using (var tileFont = new Font(Font.FontFamily, 7.5F, FontStyle.Regular))
+            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            {
+                for (int row = 0; row < 2; row++)
+                {
+                    for (int col = 0; col < 2; col++)
+                    {
+                        var r = new Rectangle(rx + col * (halfW + 6), tileY1 + row * (tileH + 5), halfW, tileH);
+                        g.FillRectangle(tileFill, r);
+                        g.DrawRectangle(tilePen, r);
+                        g.DrawString(labels[row, col], tileFont, tileText, r, sf);
+                    }
+                }
+            }
+        }
+
+        private void TriggerLoginProbe(string command)
+        {
+            if (String.IsNullOrEmpty(loginProbeFile)) return;
+            try
+            {
+                File.WriteAllText(loginProbeFile, command, new UTF8Encoding(false));
+                if (command == "probe")
+                {
+                    loginDoneButton.Enabled = false;
+                    loginWaitStatusLabel.ForeColor = muted;
+                    loginWaitStatusLabel.Text = "正在立即检测游戏首页…";
+                }
+                else
+                {
+                    loginDoneButton.Enabled = false;
+                    loginCancelButton.Enabled = false;
+                    loginWaitStatusLabel.ForeColor = muted;
+                    loginWaitStatusLabel.Text = "正在取消等待…";
+                }
+            }
+            catch (Exception ex)
+            {
+                Append("发送检测指令失败：" + ex.Message);
+            }
+        }
+
         private void SetupCheckinStrip(TableLayoutPanel strip)
         {
             strip.Dock = DockStyle.Fill;
@@ -843,6 +1070,12 @@ namespace MaaAutomatesDailies
         {
             if (closing || IsDisposed) return;
 
+            if (waitingForLogin)
+            {
+                ShowOnlyPanel(panelLoginWait);
+                return;
+            }
+
             bool backgroundRunning = !busy && latestStatus != null && latestStatus.running;
             bool isRunning = busy || backgroundRunning;
 
@@ -873,6 +1106,11 @@ namespace MaaAutomatesDailies
                 {
                     failurePrimaryButton.Text = "打开模拟器";
                     failureRunNowButton.Visible = File.Exists(ConfigPath);
+                }
+                else if (failureActionMode == "login")
+                {
+                    failurePrimaryButton.Text = "去登录";
+                    failureRunNowButton.Visible = false;
                 }
                 else
                 {
@@ -927,6 +1165,7 @@ namespace MaaAutomatesDailies
             panelRunning.Visible = (target == panelRunning);
             panelManaged.Visible = (target == panelManaged);
             panelAttention.Visible = (target == panelAttention);
+            panelLoginWait.Visible = (target == panelLoginWait);
         }
 
         private void RenderStepBar()
@@ -980,12 +1219,58 @@ namespace MaaAutomatesDailies
         {
             if (data == null) return;
             object evObj;
-            if (data.TryGetValue("event", out evObj) && String.Equals(Convert.ToString(evObj, CultureInfo.InvariantCulture), "error", StringComparison.OrdinalIgnoreCase))
+            if (data.TryGetValue("event", out evObj))
             {
-                object stObj, kdObj;
-                if (data.TryGetValue("stage", out stObj)) lastErrorStage = Convert.ToString(stObj, CultureInfo.InvariantCulture);
-                if (data.TryGetValue("kind", out kdObj)) lastErrorKind = Convert.ToString(kdObj, CultureInfo.InvariantCulture);
-                return;
+                string ev = Convert.ToString(evObj, CultureInfo.InvariantCulture);
+                if (String.Equals(ev, "error", StringComparison.OrdinalIgnoreCase))
+                {
+                    object stObj, kdObj;
+                    if (data.TryGetValue("stage", out stObj)) lastErrorStage = Convert.ToString(stObj, CultureInfo.InvariantCulture);
+                    if (data.TryGetValue("kind", out kdObj)) lastErrorKind = Convert.ToString(kdObj, CultureInfo.InvariantCulture);
+                    return;
+                }
+                if (String.Equals(ev, "login_wait", StringComparison.OrdinalIgnoreCase))
+                {
+                    object phObj;
+                    string phase = data.TryGetValue("phase", out phObj) ? Convert.ToString(phObj, CultureInfo.InvariantCulture) : "";
+                    if (phase == "opening")
+                    {
+                        loginWaitStatusLabel.ForeColor = muted;
+                        loginWaitStatusLabel.Text = "正在打开模拟器和游戏…";
+                    }
+                    else if (phase == "waiting")
+                    {
+                        loginWaitStatusLabel.ForeColor = muted;
+                        loginWaitStatusLabel.Text = "正在自动检测游戏首页，检测到后会自动继续…";
+                        loginDoneButton.Enabled = true;
+                    }
+                    return;
+                }
+                if (String.Equals(ev, "login_probe", StringComparison.OrdinalIgnoreCase))
+                {
+                    object matchedObj, manualObj;
+                    bool matched = data.TryGetValue("matched", out matchedObj) && Convert.ToBoolean(matchedObj, CultureInfo.InvariantCulture);
+                    bool manual = data.TryGetValue("manual", out manualObj) && Convert.ToBoolean(manualObj, CultureInfo.InvariantCulture);
+                    if (matched)
+                    {
+                        loginWaitStatusLabel.ForeColor = accent;
+                        loginWaitStatusLabel.Text = "已检测到游戏首页，正在二次确认…";
+                    }
+                    else if (manual)
+                    {
+                        loginWaitStatusLabel.ForeColor = danger;
+                        loginWaitStatusLabel.Text = "还没有识别到游戏首页，请确认已关掉公告且为日间主题。";
+                        loginDoneButton.Enabled = true;
+                    }
+                    return;
+                }
+                if (String.Equals(ev, "login_confirmed", StringComparison.OrdinalIgnoreCase))
+                {
+                    waitingForLogin = false;
+                    SetProgress("daily", "已识别到游戏首页，正在继续执行日常…");
+                    RefreshHomeView();
+                    return;
+                }
             }
 
             object stepObj, labelObj;
@@ -1052,6 +1337,11 @@ namespace MaaAutomatesDailies
             }
             sessionFailureStage = null;
             sessionFailureKind = null;
+            if (failureActionMode == "login")
+            {
+                await Execute("正在等待登录", () => WaitForLoginAndResume(), true);
+                return;
+            }
             bool isManaged = File.Exists(ConfigPath) && latestStatus != null && latestStatus.schedule_enabled;
             if (isManaged)
                 await Execute("正在运行日常", () => RunDailyNow(), true);
@@ -1640,47 +1930,85 @@ namespace MaaAutomatesDailies
             return await ExecuteDailyLoop();
         }
 
+        private async Task<string> WaitForLoginAndResume()
+        {
+            SaveConfig();
+            waitingForLogin = true;
+            loginProbeFile = Path.Combine(Path.GetTempPath(), "mad-login-" + Guid.NewGuid().ToString("N") + ".sig");
+            loginWaitStatusLabel.ForeColor = muted;
+            loginWaitStatusLabel.Text = "正在打开模拟器和游戏…";
+            loginDoneButton.Enabled = false;
+            loginCancelButton.Enabled = true;
+            RefreshHomeView();
+            try
+            {
+                await Command(Python, PythonArgs("run_daily.py", "--wait-login", "--probe-file", loginProbeFile), false);
+                sessionFailureStage = null;
+                sessionFailureKind = null;
+                return "今天的日常已完成。";
+            }
+            catch (CommandFailed ex)
+            {
+                if (closing) throw;
+                if (ex.ExitCode == 2) return "已有日常正在运行。";
+                if (ex.ExitCode == 3)
+                {
+                    lastErrorStage = "Login";
+                    lastErrorKind = "login";
+                }
+                throw;
+            }
+            finally
+            {
+                waitingForLogin = false;
+                string tmp = loginProbeFile;
+                loginProbeFile = null;
+                if (!String.IsNullOrEmpty(tmp))
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+        }
+
         private async Task<string> ExecuteDailyLoop()
         {
             Step("maa", "正在检查 MAA 更新…");
-            bool retriedLogin = false;
-            while (true)
+            bool needsLogin = false;
+            try
             {
-                try
+                await DailyCommand(false);
+                sessionFailureStage = null;
+                sessionFailureKind = null;
+                return "今天的日常已完成。";
+            }
+            catch (CommandFailed ex)
+            {
+                if (closing) throw;
+                if (ex.ExitCode == 2) return "已有日常正在运行。";
+                if (ex.ExitCode == 3)
                 {
-                    await DailyCommand(false);
-                    sessionFailureStage = null;
-                    sessionFailureKind = null;
-                    return "今天的日常已完成。";
+                    needsLogin = true;
                 }
-                catch (CommandFailed ex)
+                else
                 {
-                    if (closing) throw;
-                    if (ex.ExitCode == 2) return "已有日常正在运行。";
-                    if (ex.ExitCode == 3)
-                    {
-                        if (!installed && !retriedLogin && MessageBox.Show(this,
-                            "请在模拟器中完成游戏登录或验证，进入游戏首页后点「确定」继续本次日常。",
-                            "等待游戏登录", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
-                        {
-                            retriedLogin = true;
-                            Step("login", "正在继续本次日常…");
-                            continue;
-                        }
-                        lastErrorStage = "Login";
-                        lastErrorKind = "login";
-                        throw;
-                    }
                     throw;
                 }
             }
+            if (needsLogin)
+            {
+                return await WaitForLoginAndResume();
+            }
+            return "今天的日常已完成。";
         }
 
         private async Task<string> RunDaily(bool check)
         {
             SaveConfig();
-            await DailyCommand(check);
-            return check ? "配置与版本检查已完成。" : "日常执行结束。";
+            if (!check) return await ExecuteDailyLoop();
+            await DailyCommand(true);
+            return "配置与版本检查已完成。";
         }
 
         private Task<string> DailyCommand(bool check)

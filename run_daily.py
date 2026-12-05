@@ -46,7 +46,7 @@ from daily_notifications import DailyAttempt, clear_resolved, notification_folde
 from login_ticket import issue_ticket, valid_ticket
 from maa_config import STATE_DIR, Settings, load_config
 from maa_run import DeviceConnectionError, needs_official_login
-from mad_progress import PREFIX as MAD_PREFIX, clear_active_run, emit_error, emit_progress, gui_enabled
+from mad_progress import PREFIX as MAD_PREFIX, clear_active_run, emit_error, emit_event, emit_progress, gui_enabled
 from run_history import STAGES, problem, record
 from maa_update import core_version, ensure_idle
 
@@ -553,6 +553,81 @@ def resume_login(attempt, reminder):
     raise LoginRequired("等待游戏首页超时。点新的登录提醒可继续等待。")
 
 
+def consume_probe_signal(probe_file):
+    if probe_file is None:
+        return None
+    path = Path(probe_file)
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace").strip().lower()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return None
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return "cancel" if text == "cancel" else "probe"
+
+
+def wait_login(attempt, probe_file=None):
+    attempt.stage = "Config"
+    settings = load_config()
+    attempt.settings, attempt.instance = settings, settings.instance
+    emit_event({"event": "login_wait", "phase": "opening"})
+    emit_progress("login", "正在打开模拟器和游戏", state_dir=STATE, persist=True)
+    attempt.stage = "Emulator"
+    adb, serial = start_emulator(settings)
+    mumu_command(settings.mumu_dir, "control", "-v", settings.instance, "show_window")
+    attempt.stage = "Game"
+    bring_game_to_front(adb, serial)
+    attempt.stage = "Home"
+    LOG.info("Waiting for the Arknights home screen on MuMu instance %s (GUI).", settings.instance)
+    emit_event({"event": "login_wait", "phase": "waiting"})
+    emit_progress("login", "等待登录游戏并进入首页", state_dir=STATE, persist=True)
+    deadline = time.monotonic() + LOGIN_WAIT_SECONDS
+    consecutive = 0
+    manual = False
+    while time.monotonic() < deadline:
+        signal = consume_probe_signal(probe_file)
+        if signal == "cancel":
+            raise LoginRequired("已取消等待登录。")
+        if signal == "probe":
+            manual = True
+        matched = probe_home(settings, adb, serial)
+        if time.monotonic() >= deadline and not matched:
+            break
+        if matched:
+            consecutive += 1
+            emit_event({"event": "login_probe", "matched": True, "consecutive": consecutive, "manual": manual})
+            manual = False
+            if consecutive >= 2:
+                LOG.info("Confirmed the home screen (GUI). Resuming the daily queue for %s.", attempt.day)
+                emit_event({"event": "login_confirmed"})
+                emit_progress("daily", "已识别到游戏首页，正在继续执行日常", state_dir=STATE, persist=True)
+                run(False, attempt)
+                return
+            wait_seconds = min(1.5, max(0.0, deadline - time.monotonic()))
+        else:
+            consecutive = 0
+            if manual:
+                emit_event({"event": "login_probe", "matched": False, "consecutive": 0, "manual": True})
+                manual = False
+            wait_seconds = min(4.0, max(0.0, deadline - time.monotonic()))
+        end_wait = time.monotonic() + wait_seconds
+        while time.monotonic() < end_wait:
+            signal = consume_probe_signal(probe_file)
+            if signal == "cancel":
+                raise LoginRequired("已取消等待登录。")
+            if signal == "probe":
+                manual = True
+                break
+            step = min(0.25, max(0.0, end_wait - time.monotonic()))
+            if step > 0:
+                time.sleep(step)
+    raise LoginRequired("等待游戏首页超时。")
+
+
 def dispatch_launcher_update():
     try:
         powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -582,18 +657,22 @@ def main(*, installed=False):
     mode.add_argument("--check", action="store_true", help="Check versions and task setup without playing.")
     mode.add_argument("--resume-login", nargs=3, metavar=("GAME_DAY", "INSTANCE", "TICKET"),
                       help=argparse.SUPPRESS)
+    mode.add_argument("--wait-login", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--probe-file", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     attempt = DailyAttempt(game_day())
     check_launcher = False
     try:
         configure_logging(attempt.day)
         with (resume_lease(args.resume_login) if args.resume_login else single_run()):
-            check_launcher = (installed and not args.check and not args.resume_login
+            check_launcher = (installed and not args.check and not args.resume_login and not args.wait_login
                               and Path(sys.executable).name.lower() == "pythonw.exe"
                               and os.environ.get("MAA_LAUNCHER_GUI") != "1")
             try:
                 if args.resume_login:
                     resume_login(attempt, args.resume_login)
+                elif args.wait_login:
+                    wait_login(attempt, args.probe_file)
                 else:
                     run(args.check, attempt)
             except InactiveLoginReminder:
@@ -611,13 +690,14 @@ def main(*, installed=False):
                 if not args.check:
                     record(STATE, attempt, "等待登录" if login else problem(attempt.stage, attempt.diagnostic + " " + str(exc)))
                     record_failure(STATE, attempt, "login" if login else "failure")
-                    ticket = None
-                    if installed and login and attempt.settings is not None:
-                        try:
-                            ticket = issue_ticket(STATE, attempt.day, attempt.settings)
-                        except (OSError, ValueError) as issue_error:
-                            LOG.warning("Could not prepare login recovery: %s", issue_error)
-                    notify_once(STATE, attempt, "Login" if login else "Failure", ticket)
+                    if not (login and gui_enabled()):
+                        ticket = None
+                        if installed and login and attempt.settings is not None:
+                            try:
+                                ticket = issue_ticket(STATE, attempt.day, attempt.settings)
+                            except (OSError, ValueError) as issue_error:
+                                LOG.warning("Could not prepare login recovery: %s", issue_error)
+                        notify_once(STATE, attempt, "Login" if login else "Failure", ticket)
                 return 3 if login else 1
             finally:
                 clear_active_run(state_dir=STATE)

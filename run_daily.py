@@ -109,6 +109,10 @@ class DeviceBootTimeout(RuntimeError):
     pass
 
 
+class ResolutionMismatchError(RuntimeError):
+    pass
+
+
 def output(command, timeout=30):
     result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
                             errors="replace", timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -204,12 +208,16 @@ def run_module(script, arguments, attempt=None):
             if attempt is not None and (message.startswith("MAA daily failed:") or "rate limit exceeded" in message.lower()):
                 attempt.diagnostic = message
             if attempt is not None and script == "maa_run.py":
-                match = re.fullmatch(r"(START|DONE|FAILED) (StartUp|Fight|Recruit|Infrast|Mall|Visit|Award)(?:: .*)?", message)
+                match = re.fullmatch(r"(START|DONE|FAILED|SKIPPED) (StartUp|Fight|Recruit|Infrast|Mall|Visit|Award)(?:: (.*))?", message)
                 if match:
-                    event, task = match.groups()
+                    event, task, detail = match.groups()
                     if event == "START":
                         active_task = task
                         record(STATE, attempt, "开始" + STAGES[task])
+                    elif event == "SKIPPED":
+                        record(STATE, attempt, detail or ("跳过了" + STAGES[task]))
+                        if task == active_task:
+                            active_task = None
                     elif event == "FAILED" and failed_task is None:
                         failed_task = task
                     elif event == "DONE" and task == active_task:
@@ -257,7 +265,9 @@ def open_game(adb, serial):
                 if width * 9 != height * 16 or height < 720:
                     if needs_official_login(adb, serial):
                         raise LoginRequired("请在 MuMu 中完成账号登录或验证。")
-                    raise RuntimeError(f"MuMu game screen is {width}x{height}. Set the instance to 1920x1080 for MAA.")
+                    raise ResolutionMismatchError(
+                        f"MuMu game screen is {width}x{height}. Set the instance to 1920x1080 for MAA."
+                    )
                 return
         time.sleep(2)
     if needs_official_login(adb, serial):
@@ -420,7 +430,11 @@ def run(check, attempt=None, *, profile_digest=None):
                 progress["queue_complete"] = False
                 write_json(checkpoint, progress)
         attempt.stage = "StartUp"
-        open_game(adb, serial)
+        try:
+            open_game(adb, serial)
+        except ResolutionMismatchError:
+            attempt.stage = "Resolution"
+            raise
     args = ["--maa-dir", settings.maa_dir, "--adb", adb, "--serial", serial,
             "--client-type", "Official", "--checkpoint", checkpoint, "--parent-pid", str(os.getpid())]
     if profile_digest is not None:
@@ -461,6 +475,8 @@ def run(check, attempt=None, *, profile_digest=None):
         result = {"finished_at": datetime.now(CST).isoformat(), "game_day": day,
                   "maa": str(settings.maa_dir), "maa_version": core_version(settings.maa_dir),
                   "completed": progress["completed"], "game": game}
+        if isinstance(progress.get("skipped"), dict) and progress["skipped"]:
+            result["skipped"] = progress["skipped"]
         write_json(marker, result)
         clear_failure(STATE, attempt)
         attempt.stage = "Shutdown"

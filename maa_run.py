@@ -27,6 +27,7 @@ TASK_LABELS = {
 
 
 PROFILE = Path(__file__).with_name("daily_tasks.json")
+FIGHT_SKIP_REASON = "1-7 还不能代理指挥，今天跳过了作战"
 CONNECTION_ERRORS = {
     "Disconnect", "ConnectFailed", "UnsupportedResolution", "ResolutionError",
     "ResolutionChanged", "ScreencapFailed", "TouchModeNotAvailable",
@@ -37,13 +38,15 @@ def emit(message):
     print(message, flush=True)
 
 
-def save_completed(path, identity, completed, queue_complete=False):
+def save_completed(path, identity, completed, queue_complete=False, skipped=None):
     if path:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps({"identity": identity, "completed": sorted(completed),
-                                   "queue_complete": queue_complete}),
-                       encoding="utf-8")
+        payload = {"identity": identity, "completed": sorted(completed),
+                   "queue_complete": queue_complete}
+        if skipped:
+            payload["skipped"] = dict(skipped)
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
 
 
@@ -208,6 +211,14 @@ def fight_stop_reason(code, info):
     return None
 
 
+def is_skippable_fight_failure(code, why=None):
+    if why in {"game went offline in battle", "could not recognize the battle result or return to the stage"}:
+        return False
+    if why == "auto-deploy repeatedly failed":
+        return True
+    return code in (10000, 10004)
+
+
 def run(args, parent_lost=None):
     check_parent(parent_lost)
     folder = args.maa_dir.resolve(strict=True)
@@ -224,16 +235,19 @@ def run(args, parent_lost=None):
         tasks["Fight"]["client_type"] = args.client_type
     identity = [args.serial, args.client_type, profile_digest]
     completed = set()
+    skipped = {}
     queue_complete = False
     if not args.check and args.checkpoint and args.checkpoint.exists():
         previous = json.loads(args.checkpoint.read_text(encoding="utf-8"))
         if previous["identity"] != identity:
             raise ValueError("Checkpoint device or profile differs. Use a separate checkpoint.")
         completed.update(previous["completed"])
+        if isinstance(previous.get("skipped"), dict):
+            skipped.update(previous["skipped"])
         queue_complete = previous.get("queue_complete") is True
     pending = {name: value for name, value in tasks.items()
-               if name == "StartUp" or name not in completed}
-    if queue_complete and set(tasks).issubset(completed):
+               if name == "StartUp" or (name not in completed and name not in skipped)}
+    if queue_complete and set(tasks).issubset(completed | set(skipped)):
         emit("All daily tasks are already complete for this checkpoint.")
         return
 
@@ -293,6 +307,7 @@ def run(args, parent_lost=None):
         started = True
         idle_since = None
         failed = set()
+        hard_failed = set()
         finished_this_run = set()
         next_probe = time.monotonic() + 150
         missed_probes = 0
@@ -336,13 +351,19 @@ def run(args, parent_lost=None):
                 next_probe = time.monotonic() + 150
                 missed_probes = 0
             elif code == 10002 and name in pending:
-                if name in failed:
+                if name in failed or name in skipped:
                     continue
                 completed.add(name)
                 finished_this_run.add(name)
-                save_completed(args.checkpoint, identity, completed)
+                save_completed(args.checkpoint, identity, completed, skipped=skipped)
                 emit(f"DONE {name}")
             elif code in (10000, 10004):
+                if name == "Fight" and name not in hard_failed and is_skippable_fight_failure(code):
+                    skipped["Fight"] = FIGHT_SKIP_REASON
+                    finished_this_run.add("Fight")
+                    save_completed(args.checkpoint, identity, completed, skipped=skipped)
+                    emit(f"SKIPPED Fight: {FIGHT_SKIP_REASON}")
+                    continue
                 failed.add(name)
                 emit(f"FAILED {name}")
                 if name == "StartUp":
@@ -359,13 +380,21 @@ def run(args, parent_lost=None):
                 steps = ", ".join(str(step) for step in (info.get("first") or []))
                 emit(f"WARNING {name}: {info.get('what') or steps or info.get('subtask') or 'subtask error'}")
             elif code in (20001, 20003) and name not in failed:
+                if name == "Fight" and is_skippable_fight_failure(code, info.get("why")):
+                    skipped["Fight"] = FIGHT_SKIP_REASON
+                    finished_this_run.add("Fight")
+                    save_completed(args.checkpoint, identity, completed, skipped=skipped)
+                    emit(f"SKIPPED Fight: {FIGHT_SKIP_REASON}")
+                    continue
+                hard_failed.add(name)
                 failed.add(name)
+                skipped.pop(name, None)
                 emit(f"FAILED {name}: {info['why']}")
             elif code == 3:
                 missing = (set(pending) - finished_this_run) | failed
                 if missing:
                     raise RuntimeError("Daily tasks incomplete: " + ", ".join(sorted(missing)))
-                save_completed(args.checkpoint, identity, completed, queue_complete=True)
+                save_completed(args.checkpoint, identity, completed, queue_complete=True, skipped=skipped)
                 success = True
                 emit("COMPLETE " + ", ".join(tasks))
                 return

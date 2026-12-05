@@ -17,7 +17,8 @@ STAGES = {"Config": "读取配置", "Maa": "更新 MAA", "Emulator": "启动或�
           "Game": "更新或打开游戏", "StartUp": "唤醒游戏", "Tasks": "执行日常",
           "Recruit": "公招", "Infrast": "基建", "Fight": "作战", "Mall": "信用商店",
           "Award": "领奖", "Visit": "好友访问", "Resources": "核对游戏资源",
-          "Shutdown": "关闭模拟器", "Home": "等待游戏首页", "Device": "模拟器连接恢复"}
+          "Shutdown": "关闭模拟器", "Home": "等待游戏首页", "Device": "模拟器连接恢复",
+          "Resolution": "调整模拟器分辨率"}
 
 
 def problem(stage, detail):
@@ -101,8 +102,9 @@ def day_report(state, instance, day):
         cutoff = events[0][0][:19].replace("T", " ") if events else None
         events = [(s, t) for s, t in from_log(log) if cutoff is None or s < cutoff] + events
     finished = success.get("finished_at")
+    skipped = success.get("skipped") if isinstance(success.get("skipped"), dict) else {}
     if finished:
-        state_text = finished[11:19] + " 已完成日常"
+        state_text = finished[11:19] + (" ⚠ 已完成日常（作战已跳过）" if skipped else " 已完成日常")
         shutdown = success.get("shutdown_finished_at")
         if shutdown:
             state_text += "，" + shutdown[11:19] + " 已收尾"
@@ -117,6 +119,9 @@ def day_report(state, instance, day):
     done = tasks.get("completed") or success.get("completed")
     if done:
         lines.append("已完成：" + "、".join(STAGES.get(n, n) for n in done))
+    for reason in skipped.values():
+        if reason and not any(reason in line for line in lines):
+            lines.append("⚠ " + str(reason))
     return day + "  " + state_text, lines
 
 
@@ -213,35 +218,41 @@ def day_status(state, instance, day):
     finished = success.get("finished_at")
     if finished:
         hhmm = finished[11:16] if len(finished) >= 16 else ""
+        skipped = success.get("skipped") if isinstance(success.get("skipped"), dict) else {}
+        warning = "；".join(str(v) for v in skipped.values() if v)
+        if warning:
+            label = f"{day} 完成（作战已跳过，{hhmm}）：{warning}" if hhmm else f"{day} 完成（作战已跳过）：{warning}"
+            return {"day": day, "status": "done_partial", "finished_at": hhmm, "label": label,
+                    "warning": warning, "failure_stage": "", "failure_kind": ""}
         return {"day": day, "status": "done", "finished_at": hhmm,
                 "label": f"{day} 已完成（{hhmm}）" if hhmm else f"{day} 已完成",
-                "failure_stage": "", "failure_kind": ""}
+                "warning": "", "failure_stage": "", "failure_kind": ""}
     failure = read_json(folder / "last_failure.json")
     if failure.get("stage"):
         kind = failure.get("kind") or "failure"
         stage = failure["stage"]
         return {"day": day, "status": "login" if kind == "login" else "failed", "finished_at": "",
                 "label": f"{day} {'等待登录' if kind == 'login' else '未完成'}",
-                "failure_stage": stage, "failure_kind": kind}
+                "warning": "", "failure_stage": stage, "failure_kind": kind}
     notif_dir = folder / "notifications"
     if notif_dir.is_dir():
         if (notif_dir / "login.sent").is_file():
             return {"day": day, "status": "login", "finished_at": "", "label": f"{day} 等待登录",
-                    "failure_stage": "Login", "failure_kind": "login"}
+                    "warning": "", "failure_stage": "Login", "failure_kind": "login"}
         failed_markers = sorted(notif_dir.glob("failed-*.sent"))
         if failed_markers:
             stage = failed_markers[-1].stem.removeprefix("failed-")
             return {"day": day, "status": "failed", "finished_at": "", "label": f"{day} 未完成",
-                    "failure_stage": stage, "failure_kind": "failure"}
+                    "warning": "", "failure_stage": stage, "failure_kind": "failure"}
     label, _ = day_report(state, instance, day)
     if "等待登录" in label:
         return {"day": day, "status": "login", "finished_at": "", "label": f"{day} 等待登录",
-                "failure_stage": "Login", "failure_kind": "login"}
+                "warning": "", "failure_stage": "Login", "failure_kind": "login"}
     if "暂无运行记录" not in label:
         return {"day": day, "status": "failed", "finished_at": "", "label": f"{day} 未完成",
-                "failure_stage": "Tasks", "failure_kind": "failure"}
+                "warning": "", "failure_stage": "Tasks", "failure_kind": "failure"}
     return {"day": day, "status": "empty", "finished_at": "", "label": f"{day} 无记录",
-            "failure_stage": "", "failure_kind": ""}
+            "warning": "", "failure_stage": "", "failure_kind": ""}
 
 
 def launcher_status(state, instance, now, *, sched=None, running=None):
@@ -262,10 +273,10 @@ def launcher_status(state, instance, now, *, sched=None, running=None):
         report_text = rep["report"]
     else:
         days = [{"day": (today - timedelta(days=i)).isoformat(), "status": "empty",
-                 "finished_at": "", "label": "无记录", "failure_stage": "", "failure_kind": ""}
+                 "finished_at": "", "label": "无记录", "warning": "", "failure_stage": "", "failure_kind": ""}
                 for i in range(6, -1, -1)]
     today_info = days[-1]
-    today_done = today_info["status"] == "done"
+    today_done = today_info["status"] in ("done", "done_partial")
     needs_attention = (not today_done) and today_info["status"] in ("failed", "login")
     return {
         "running": is_running,
@@ -276,6 +287,7 @@ def launcher_status(state, instance, now, *, sched=None, running=None):
         "schedule_due": sched.get("due", ""),
         "today_done": today_done,
         "today_finished_at": today_info.get("finished_at", ""),
+        "today_warning": today_info.get("warning", ""),
         "needs_attention": needs_attention,
         "failure_stage": today_info.get("failure_stage", "") if needs_attention else "",
         "failure_kind": today_info.get("failure_kind", "") if needs_attention else "",

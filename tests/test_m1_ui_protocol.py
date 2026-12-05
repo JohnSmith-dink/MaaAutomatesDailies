@@ -90,7 +90,7 @@ class SharedMessagesTests(unittest.TestCase):
         for stage, entry in catalog.items():
             self.assertTrue(entry.get("title"), f"{stage} missing title")
             self.assertTrue(entry.get("advice"), f"{stage} missing advice")
-            self.assertIn(entry.get("action"), ("retry", "open_emulator", "login"))
+            self.assertIn(entry.get("action"), ("retry", "open_emulator", "login", "fix_resolution"))
             combined = entry["title"] + " " + entry["advice"]
             for term in forbidden:
                 self.assertNotIn(term.lower(), combined.lower(), f"{stage} leaked jargon {term}")

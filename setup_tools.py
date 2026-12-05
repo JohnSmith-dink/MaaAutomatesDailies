@@ -429,6 +429,84 @@ def ensure_instance(mumu):
         return {"instances": instances}
 
 
+def parse_resolution(data):
+    if not isinstance(data, dict):
+        return 0, 0, ""
+    mode = str(data.get("resolution_mode") or "").strip()
+    if mode == "custom":
+        try:
+            w = int(float(data.get("resolution_width.custom", 0)))
+            h = int(float(data.get("resolution_height.custom", 0)))
+            return w, h, mode
+        except (TypeError, ValueError):
+            return 0, 0, mode
+    match = re.search(r"(\d{3,4})\s*[xX×]\s*(\d{3,4})", mode)
+    if match:
+        return int(match.group(1)), int(match.group(2)), mode
+    try:
+        w = int(float(data.get("resolution_width.custom", 0)))
+        h = int(float(data.get("resolution_height.custom", 0)))
+        if w > 0 and h > 0:
+            return w, h, mode
+    except (TypeError, ValueError):
+        pass
+    return 0, 0, mode
+
+
+def check_resolution(mumu, instance):
+    directory = install_folder(mumu, "mumu")
+    if not directory:
+        raise ValueError("请选择同时包含 mumu-cli.exe 和 adb.exe 的 MuMu 安装目录。")
+    inst = str(instance).strip()
+    if not re.fullmatch(r"0|[1-9][0-9]*", inst):
+        raise ValueError("无效的模拟器编号。")
+    data = mumu_setup_command(
+        directory, "setting", "-v", inst,
+        "-k", "resolution_mode", "-k", "resolution_width.custom", "-k", "resolution_height.custom",
+        timeout=45,
+    )
+    width, height, mode = parse_resolution(data)
+    return {"ok": (width == 1920 and height == 1080), "width": width, "height": height, "mode": mode}
+
+
+def fix_resolution(mumu, instance):
+    directory = install_folder(mumu, "mumu")
+    if not directory:
+        raise ValueError("请选择同时包含 mumu-cli.exe 和 adb.exe 的 MuMu 安装目录。")
+    inst = str(instance).strip()
+    if not re.fullmatch(r"0|[1-9][0-9]*", inst):
+        raise ValueError("无效的模拟器编号。")
+    width_key, height_key = "resolution_width.custom", "resolution_height.custom"
+    emit_progress("mumu", "正在将模拟器分辨率调整为 1920×1080")
+    mumu_setup_command(
+        directory, "setting", "-v", inst,
+        "-k", "resolution_mode", "-val", "custom",
+        "-k", width_key, "-val", "1920",
+        "-k", height_key, "-val", "1080",
+        timeout=45,
+    )
+    applied = mumu_setup_command(
+        directory, "setting", "-v", inst,
+        "-k", "resolution_mode", "-k", width_key, "-k", height_key,
+        timeout=45,
+    )
+    w, h, mode = parse_resolution(applied)
+    if mode != "custom" or w != 1920 or h != 1080:
+        raise RuntimeError("未能确认模拟器分辨率已修改为 1920×1080。")
+    restarted = False
+    try:
+        info = mumu_setup_command(directory, "info", "-v", inst, timeout=30)
+        entry = info.get(inst) if isinstance(info, dict) and inst in info else info
+        if isinstance(entry, dict) and (entry.get("is_process_started") or entry.get("is_android_started")):
+            emit_progress("mumu", "正在重启模拟器使新分辨率生效")
+            mumu_setup_command(directory, "control", "-v", inst, "restart", timeout=90)
+            restarted = True
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+        # Resolution is saved; next launch will also pick it up.
+        pass
+    return {"ok": True, "width": 1920, "height": 1080, "restarted": restarted}
+
+
 def check_destination(dest):
     if not dest.is_absolute() or dest == dest.parent:
         raise ValueError("请选择绝对路径下的专用 MAA 文件夹。")
@@ -580,6 +658,12 @@ def main():
     managed.add_argument("--maa", help="已选择的 MAA 安装目录")
     instance = commands.add_parser("ensure-instance")
     instance.add_argument("--mumu", required=True)
+    chk_res = commands.add_parser("check-resolution")
+    chk_res.add_argument("--mumu", required=True)
+    chk_res.add_argument("--instance", required=True)
+    fix_res = commands.add_parser("fix-resolution")
+    fix_res.add_argument("--mumu", required=True)
+    fix_res.add_argument("--instance", required=True)
     wait = commands.add_parser("wait-mumu")
     wait.add_argument("--mumu", help="优先检查的 MuMu 安装目录")
     wait.add_argument("--timeout", type=int, default=MUMU_WAIT_SECONDS, help="最长等待秒数")
@@ -592,6 +676,10 @@ def main():
             result = ensure_maa(args.maa)
         elif args.command == "ensure-instance":
             result = ensure_instance(args.mumu)
+        elif args.command == "check-resolution":
+            result = check_resolution(args.mumu, args.instance)
+        elif args.command == "fix-resolution":
+            result = fix_resolution(args.mumu, args.instance)
         elif args.command == "wait-mumu":
             result = wait_mumu(args.mumu, args.timeout)
         elif args.command == "download-maa":

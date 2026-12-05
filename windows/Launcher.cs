@@ -19,7 +19,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.11.0.0")]
+[assembly: AssemblyVersion("0.12.0.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -123,6 +123,11 @@ namespace MaaAutomatesDailies
         public Device[] instances { get; set; }
         public string installer { get; set; }
         public string error { get; set; }
+        public bool ok { get; set; }
+        public int width { get; set; }
+        public int height { get; set; }
+        public string mode { get; set; }
+        public bool restarted { get; set; }
     }
 
     internal sealed class Configuration
@@ -147,6 +152,7 @@ namespace MaaAutomatesDailies
         public string status { get; set; }
         public string finished_at { get; set; }
         public string label { get; set; }
+        public string warning { get; set; }
         public string failure_stage { get; set; }
         public string failure_kind { get; set; }
     }
@@ -161,6 +167,7 @@ namespace MaaAutomatesDailies
         public string schedule_due { get; set; }
         public bool today_done { get; set; }
         public string today_finished_at { get; set; }
+        public string today_warning { get; set; }
         public bool needs_attention { get; set; }
         public string failure_stage { get; set; }
         public string failure_kind { get; set; }
@@ -256,6 +263,7 @@ namespace MaaAutomatesDailies
         private readonly Color cardErrorBg = Color.FromArgb(253, 244, 244);
         private readonly Color cardErrorBorder = Color.FromArgb(228, 178, 178);
         private readonly Color danger = Color.FromArgb(178, 34, 34);
+        private readonly Color warn = Color.FromArgb(166, 98, 0);
 
         private readonly List<Control> controlsDuringIdle = new List<Control>();
         private readonly JavaScriptSerializer json = new JavaScriptSerializer();
@@ -1017,6 +1025,12 @@ namespace MaaAutomatesDailies
                     fg = accent;
                     bg = Color.FromArgb(236, 248, 244);
                 }
+                else if (d.status == "done_partial")
+                {
+                    mark = "⚠";
+                    fg = warn;
+                    bg = Color.FromArgb(255, 248, 232);
+                }
                 else if (d.status == "failed" || d.status == "login")
                 {
                     mark = "!";
@@ -1112,6 +1126,11 @@ namespace MaaAutomatesDailies
                     failurePrimaryButton.Text = "去登录";
                     failureRunNowButton.Visible = false;
                 }
+                else if (failureActionMode == "fix_resolution")
+                {
+                    failurePrimaryButton.Text = "帮我改回来";
+                    failureRunNowButton.Visible = false;
+                }
                 else
                 {
                     failurePrimaryButton.Text = "重试";
@@ -1137,8 +1156,21 @@ namespace MaaAutomatesDailies
                 if (latestStatus.today_done)
                 {
                     string when = String.IsNullOrEmpty(latestStatus.today_finished_at) ? "" : "（" + latestStatus.today_finished_at + "）";
-                    managedStatusLabel.Text = "✅ 今天的日常已完成" + when;
-                    managedStatusLabel.ForeColor = accent;
+                    if (!String.IsNullOrEmpty(latestStatus.today_warning))
+                    {
+                        managedStatusLabel.Text = "⚠ 今天的日常已完成（作战已跳过）" + when;
+                        managedStatusLabel.ForeColor = warn;
+                        if (String.IsNullOrEmpty(managedNoticeLabel.Text))
+                        {
+                            managedNoticeLabel.ForeColor = warn;
+                            managedNoticeLabel.Text = latestStatus.today_warning;
+                        }
+                    }
+                    else
+                    {
+                        managedStatusLabel.Text = "✅ 今天的日常已完成" + when;
+                        managedStatusLabel.ForeColor = accent;
+                    }
                 }
                 else
                 {
@@ -1340,6 +1372,11 @@ namespace MaaAutomatesDailies
             if (failureActionMode == "login")
             {
                 await Execute("正在等待登录", () => WaitForLoginAndResume(), true);
+                return;
+            }
+            if (failureActionMode == "fix_resolution")
+            {
+                await Execute("正在修复模拟器分辨率", () => FixResolutionAndRun(), true);
                 return;
             }
             bool isManaged = File.Exists(ConfigPath) && latestStatus != null && latestStatus.schedule_enabled;
@@ -1919,14 +1956,56 @@ namespace MaaAutomatesDailies
                 if (!ChooseManagedInstance()) return "已取消选择模拟器。";
             }
 
+            await EnsureEmulatorResolution(true);
             Step("mumu", "正在设置每日 " + SelectedDailyTime() + " 自动运行…");
             await Schedule();
+            return await ExecuteDailyLoop();
+        }
+
+        private async Task EnsureEmulatorResolution(bool promptUser)
+        {
+            string dir = InstalledPath(mumu, "MuMu", "mumu-cli.exe", "adb.exe");
+            int? idx = CurrentIndex() ?? chosenInstance;
+            if (!idx.HasValue) return;
+            string inst = idx.Value.ToString(CultureInfo.InvariantCulture);
+            Step("mumu", "正在检查模拟器分辨率…");
+            var check = await Setup("check-resolution", "--mumu", dir, "--instance", inst);
+            if (closing) throw new OperationCanceledException();
+            if (check.ok) return;
+            if (promptUser)
+            {
+                var answer = MessageBox.Show(this,
+                    "需要把这个模拟器的分辨率改成 1920×1080 才能识别游戏画面，不影响游戏数据。要现在帮你改吗？",
+                    "调整模拟器分辨率", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (answer != DialogResult.Yes)
+                {
+                    lastErrorStage = "Resolution";
+                    lastErrorKind = "failure";
+                    throw new InvalidOperationException("未修改模拟器分辨率，无法识别游戏画面。");
+                }
+            }
+            Step("mumu", "正在将模拟器分辨率调整为 1920×1080…");
+            var fixedRes = await Setup("fix-resolution", "--mumu", dir, "--instance", inst);
+            if (closing) throw new OperationCanceledException();
+            if (!fixedRes.ok)
+            {
+                lastErrorStage = "Resolution";
+                lastErrorKind = "failure";
+                throw new InvalidOperationException("未能将模拟器分辨率修改为 1920×1080。");
+            }
+        }
+
+        private async Task<string> FixResolutionAndRun()
+        {
+            await EnsureEmulatorResolution(false);
+            SaveConfig();
             return await ExecuteDailyLoop();
         }
 
         private async Task<string> RunDailyNow()
         {
             SaveConfig();
+            await EnsureEmulatorResolution(true);
             return await ExecuteDailyLoop();
         }
 

@@ -12,8 +12,11 @@ import unittest
 @unittest.skipUnless(os.name == "nt", "Windows protocol handler")
 class LoginActivationTests(unittest.TestCase):
     def test_only_an_exact_ticket_is_forwarded_without_opening_the_launcher(self):
-        source = Path(__file__).resolve().parents[1] / "windows" / "Launcher.cs"
-        compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+        win_dir = Path(__file__).resolve().parents[1] / "windows"
+        sources = sorted(win_dir.glob("*.cs"))
+        fx = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319"
+        compiler = fx / "csc.exe"
+        wpf = fx / "WPF"
         with tempfile.TemporaryDirectory(prefix="maa login protocol ") as directory:
             root = Path(directory)
             app = root / "app"
@@ -21,8 +24,12 @@ class LoginActivationTests(unittest.TestCase):
             exe = root / "MaaAutomatesDailies.exe"
             subprocess.run(
                 [compiler, "/nologo", "/target:winexe", "/platform:x64", "/codepage:65001", f"/out:{exe}",
-                 "/reference:System.Drawing.dll", "/reference:System.Windows.Forms.dll",
-                 "/reference:System.Web.Extensions.dll", source],
+                 f"/win32icon:{win_dir / 'mad.ico'}", f"/win32manifest:{win_dir / 'app.manifest'}",
+                 "/reference:System.dll", "/reference:System.Core.dll", "/reference:System.Xaml.dll",
+                 "/reference:System.Web.Extensions.dll",
+                 f"/reference:{wpf / 'PresentationFramework.dll'}",
+                 f"/reference:{wpf / 'PresentationCore.dll'}",
+                 f"/reference:{wpf / 'WindowsBase.dll'}", *sources],
                 check=True, capture_output=True, timeout=30,
             )
             (app / "launcher-update.ps1").write_text("""

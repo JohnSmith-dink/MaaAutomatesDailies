@@ -24,6 +24,7 @@ DisableFinishedPage=yes
 CloseApplications=no
 RestartApplications=no
 UninstallDisplayIcon={app}\{#Product}.exe
+SetupIconFile=mad.ico
 OutputBaseFilename={#Product}-windows-x64
 Compression=lzma2
 SolidCompression=yes

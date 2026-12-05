@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+$')]
-    [string] $Version = 'v0.14.1'
+    [string] $Version = 'v0.15.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,9 +61,18 @@ try {
     Copy-Item -LiteralPath (Join-Path $project 'README.md') -Destination $package
     Copy-Item -LiteralPath (Join-Path $project 'LICENSE') -Destination $package
     $exe = Join-Path $package "$product.exe"
+    $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+    $wpf = Join-Path $fx 'WPF'
+    $csFiles = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' | Sort-Object Name | ForEach-Object { $_.FullName })
     & $csc /nologo /target:winexe /platform:x64 /optimize+ /debug- /codepage:65001 "/out:$exe" `
-        /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll `
-        /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll (Join-Path $PSScriptRoot 'Launcher.cs')
+        "/win32icon:$(Join-Path $PSScriptRoot 'mad.ico')" `
+        "/win32manifest:$(Join-Path $PSScriptRoot 'app.manifest')" `
+        /reference:System.dll /reference:System.Core.dll /reference:System.Xaml.dll `
+        /reference:System.Web.Extensions.dll `
+        "/reference:$(Join-Path $wpf 'PresentationFramework.dll')" `
+        "/reference:$(Join-Path $wpf 'PresentationCore.dll')" `
+        "/reference:$(Join-Path $wpf 'WindowsBase.dll')" `
+        @csFiles
     if ($LASTEXITCODE -ne 0) { throw 'The Windows launcher did not compile.' }
 
     $appVersion = $Version.Substring(1)

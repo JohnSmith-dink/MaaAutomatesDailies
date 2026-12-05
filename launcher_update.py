@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from maa_config import STATE_DIR
+from mirror_manifest import MIRROR_HOST, fetch_verified_manifest, is_trusted_mirror_url
 
 
 REPOSITORY = "JohnSmith-dink/MaaAutomatesDailies"
@@ -84,7 +85,34 @@ def fetch(url, output, limit, deadline, *, exact_size=None):
     return digest.hexdigest()
 
 
+def newer_asset_from_mirror(current, deadline):
+    installed = version_tuple(current)
+    payload = fetch_verified_manifest(timeout=min(10, remaining(deadline)))
+    if not payload or not isinstance(payload.get("launcher"), dict):
+        return None
+    launcher = payload["launcher"]
+    version = launcher.get("version")
+    url = launcher.get("installer_url")
+    size = launcher.get("installer_size")
+    digest = launcher.get("installer_sha256")
+    try:
+        parsed = version_tuple(version)
+    except ValueError:
+        return None
+    if (not is_trusted_mirror_url(url) or type(size) is not int or not 0 < size <= MAX_INSTALLER
+            or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+        return None
+    if parsed <= installed:
+        return "current"
+    return version, url, size, digest
+
+
 def newer_asset(current, deadline):
+    mirror = newer_asset_from_mirror(current, deadline)
+    if mirror == "current":
+        return None
+    if mirror is not None:
+        return mirror
     installed = version_tuple(current)
     data = io.BytesIO()
     fetch(LATEST_API, data, MAX_METADATA, deadline)
@@ -165,18 +193,30 @@ def check_update(current, deadline):
         if check_cache_entry(partial):
             partial.unlink()
         if not valid_file(installer, size, digest, deadline):
-            try:
-                with partial.open("xb+") as out:
-                    actual = fetch(url, out, size, deadline, exact_size=size)
-                    out.seek(0)
-                    if actual != digest or out.read(2) != b"MZ":
-                        raise ValueError("安装包未通过 SHA-256 或 Windows 文件格式校验。")
-                    out.flush()
-                    os.fsync(out.fileno())
-                remaining(deadline)
-                os.replace(partial, installer)
-            finally:
-                partial.unlink(missing_ok=True)
+            urls = [url]
+            if urlsplit(url).netloc.lower() == MIRROR_HOST:
+                urls.append(f"{RELEASES}/download/v{version}/{INSTALLER}")
+            last_error = None
+            for candidate_url in urls:
+                try:
+                    if check_cache_entry(partial):
+                        partial.unlink()
+                    with partial.open("xb+") as out:
+                        actual = fetch(candidate_url, out, size, deadline, exact_size=size)
+                        out.seek(0)
+                        if actual != digest or out.read(2) != b"MZ":
+                            raise ValueError("安装包未通过 SHA-256 或 Windows 文件格式校验。")
+                        out.flush()
+                        os.fsync(out.fileno())
+                    remaining(deadline)
+                    os.replace(partial, installer)
+                    last_error = None
+                    break
+                except Exception as exc:
+                    last_error = exc
+                    partial.unlink(missing_ok=True)
+            if last_error is not None:
+                raise last_error
     return {"version": version, "installer": str(installer.resolve()), "sha256": digest}
 
 

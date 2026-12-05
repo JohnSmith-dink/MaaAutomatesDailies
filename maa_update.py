@@ -22,6 +22,7 @@ from zipfile import ZipFile
 
 from maa_config import STATE_DIR, load_config
 from mad_progress import emit_progress, heartbeat
+from mirror_manifest import fetch_verified_manifest, is_trusted_mirror_url
 
 
 CACHE = STATE_DIR / "downloads"
@@ -58,6 +59,26 @@ class AssetDigest(HTMLParser):
 
 
 def release_info():
+    payload = fetch_verified_manifest()
+    if payload and isinstance(payload.get("maa"), dict):
+        m = payload["maa"]
+        tag = m.get("tag")
+        name = m.get("name")
+        url = m.get("url")
+        size = m.get("size")
+        sha = m.get("sha256")
+        if (isinstance(tag, str) and re.fullmatch(VERSION_PATTERN, tag)
+                and name == f"MAA-{tag}-win-x64.zip"
+                and is_trusted_mirror_url(url)
+                and type(size) is int and size > 0
+                and isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha)):
+            return tag, {
+                "name": name,
+                "browser_download_url": url,
+                "fallback_url": f"https://github.com/MaaAssistantArknights/MaaAssistantArknights/releases/download/{tag}/{name}",
+                "size": size,
+                "digest": "sha256:" + sha,
+            }
     try:
         release = json.loads(remote(f"{GITHUB}/MaaAssistantArknights/releases/latest"))
     except HTTPError as exc:
@@ -153,13 +174,25 @@ def release_zip(asset):
         return "sha256:" + digest.hexdigest() == asset["digest"]
 
     if not matches(path):
-        with tempfile.TemporaryDirectory(dir=CACHE) as temp:
-            download = Path(temp) / path.name
-            fetch_file(asset["browser_download_url"], download,
-                       step="maa", label="正在下载 MAA", total_bytes=int(asset.get("size") or 0))
-            if not matches(download):
-                raise ValueError("MAA release failed GitHub size or SHA-256 verification")
-            os.replace(download, path)
+        urls = [asset["browser_download_url"]]
+        if asset.get("fallback_url") and asset["fallback_url"] != urls[0]:
+            urls.append(asset["fallback_url"])
+        last_error = None
+        for download_url in urls:
+            try:
+                with tempfile.TemporaryDirectory(dir=CACHE) as temp:
+                    download = Path(temp) / path.name
+                    fetch_file(download_url, download,
+                               step="maa", label="正在下载 MAA", total_bytes=int(asset.get("size") or 0))
+                    if not matches(download):
+                        raise ValueError("MAA release failed size or SHA-256 verification")
+                    os.replace(download, path)
+                    last_error = None
+                    break
+            except Exception as exc:
+                last_error = exc
+        if last_error is not None:
+            raise last_error
     return path
 
 
@@ -244,8 +277,23 @@ def apply_resources(stage, work, revision, expected):
     if resource_version(stage) >= expected:
         return
     archive = work / "resource.zip"
-    fetch_file(f"https://codeload.github.com/MaaAssistantArknights/MaaResource/zip/{revision}", archive,
-               step="maa", label="正在下载 MAA 资源")
+    downloaded = False
+    payload = fetch_verified_manifest()
+    if payload and isinstance(payload.get("maa_resource"), dict):
+        res = payload["maa_resource"]
+        if (res.get("commit") == revision and is_trusted_mirror_url(res.get("url"))
+                and isinstance(res.get("sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", res["sha256"])):
+            try:
+                fetch_file(res["url"], archive, step="maa", label="正在下载 MAA 资源",
+                           total_bytes=int(res.get("size") or 0))
+                digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                if digest == res["sha256"]:
+                    downloaded = True
+            except Exception:
+                archive.unlink(missing_ok=True)
+    if not downloaded:
+        fetch_file(f"https://codeload.github.com/MaaAssistantArknights/MaaResource/zip/{revision}", archive,
+                   step="maa", label="正在下载 MAA 资源")
     with heartbeat("maa", "正在解压 MAA 资源"):
         extract(archive, stage, f"MaaResource-{revision}/resource/")
     if resource_version(stage) != expected:

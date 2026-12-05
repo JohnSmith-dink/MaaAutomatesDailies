@@ -34,7 +34,7 @@ $expires = [DateTimeOffset]::Now.AddDays(1)
 $manualFallback = $false
 if ($Kind -eq 'Login') {
     $title = '明日方舟日常需要登录'
-    $body = '请在 MuMu 中登录明日方舟并进入游戏首页，然后在启动器中点击「运行日常」。'
+    $body = '请在模拟器中登录明日方舟并进入游戏首页，然后打开启动器，点「立即运行」。'
     if ($Ticket) {
         $day = [datetime]::MinValue
         if ($Ticket -cnotmatch '\A[0-9a-f]{32}\z' -or $Instance -cnotmatch '\A(?:0|[1-9][0-9]{0,8})\z' -or
@@ -49,9 +49,9 @@ if ($Kind -eq 'Login') {
             $launch = "maaautomatesdailies-login:resume/$GameDay/$Instance/$Ticket"
             if ($Stage -eq 'Home') {
                 $title = '仍在等待明日方舟首页'
-                $body = "点击可再次打开 MuMu 实例 $Instance，继续等候 30 分钟。已登录时请收起公告，或切换到日间主题。"
+                $body = '点击可再次打开模拟器，继续等候 30 分钟。已登录时请收起公告，或切换到日间主题。'
             } else {
-                $body = "点击打开 MuMu 实例 $Instance。在游戏里完成登录或验证，收起公告并停在首页，日常会自动继续。"
+                $body = '点击打开模拟器。在游戏里完成登录或验证，收起公告并停在首页，日常会自动继续。'
             }
         } else {
             if ($FallbackShown) { exit 4 }
@@ -59,24 +59,26 @@ if ($Kind -eq 'Login') {
         }
     }
 } else {
-    $title = if ($Stage -eq 'Shutdown') { '模拟器未能正常关闭' } else { '明日方舟日常未完成' }
-    $body = switch ($Stage) {
-        Config    { '无法读取运行配置。请打开启动器，在高级设置中确认安装目录和 MuMu 实例。' }
-        Maa       { 'MAA 更新或准备失败。请检查网络连接，并确认 MAA 已结束其他任务。' }
-        Emulator  { '无法启动或连接 MuMu。请确认所选实例能正常开机。' }
-        Device    { '已重试目标实例，截图或连接仍不可用。请检查 MuMu，在启动器的「近七天记录」中查看进度。' }
-        Game      { '无法安装或更新明日方舟。请检查模拟器的网络和存储空间。' }
-        Home      { '无法识别游戏首页。请检查 MAA 资源，切换到游戏的日间主题后，可从启动器继续日常。' }
-        StartUp   { '未进入游戏首页。请在 MuMu 中检查登录、维护公告和资源下载进度。' }
-        Tasks     { 'MAA 未能跑完任务。请在 MuMu 中确认游戏画面，再从启动器重试。' }
-        Resources { '未能确认游戏资源版本。请在 MuMu 中完成资源下载，再回到游戏首页。' }
-        Shutdown  { '日常已完成。请检查对应的 MuMu 实例，必要时手动关闭。' }
-        Fight     { '作战未完成。请确认关卡已解锁并支持代理指挥。' }
-        Recruit   { '公开招募未完成。请在招募界面查看可用栏位和招募许可。' }
-        Infrast   { '基建任务未完成。请查看基建界面，确认设施可正常进入。' }
-        Mall      { '信用商店任务未完成。请查看商店界面，再从启动器重试。' }
-        Award     { '奖励领取未完成。请查看任务奖励页面，再从启动器重试。' }
-        Visit     { '好友访问未完成。请查看好友界面，再从启动器重试。' }
+    $messagesPath = Join-Path $PSScriptRoot 'messages.json'
+    $entry = $null
+    if (Test-Path -LiteralPath $messagesPath -PathType Leaf) {
+        try {
+            $catalog = ConvertFrom-Json -InputObject (Get-Content -Raw -Encoding UTF8 -LiteralPath $messagesPath)
+            $prop = $catalog.PSObject.Properties[$Stage]
+            if ($null -ne $prop) { $entry = $prop.Value }
+        } catch { }
+    }
+    $title = if ($entry -and $entry.PSObject.Properties['notify_title'] -and $entry.notify_title) {
+        $entry.notify_title
+    } elseif ($Stage -eq 'Shutdown') {
+        '模拟器未能正常关闭'
+    } else {
+        '明日方舟日常未完成'
+    }
+    $body = if ($entry -and $entry.PSObject.Properties['advice'] -and $entry.advice) {
+        $entry.advice
+    } else {
+        '遇到了意外问题。请打开启动器重试，或导出诊断包用于排查。'
     }
 }
 

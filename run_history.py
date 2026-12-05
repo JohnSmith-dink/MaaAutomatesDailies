@@ -9,6 +9,7 @@ import sys
 from xml.etree import ElementTree
 
 from maa_config import STATE_DIR, load_config
+from mad_progress import read_active_run
 
 
 CST = timezone(timedelta(hours=8))
@@ -119,7 +120,8 @@ def day_report(state, instance, day):
     return day + "  " + state_text, lines
 
 
-def schedule_status(xml, app, now):
+def schedule_info(xml, app, now):
+    empty = {"registered": False, "enabled": False, "time": "", "due": "", "status": ""}
     if isinstance(xml, bytes):
         if xml.startswith((b"\xff\xfe", b"\xfe\xff")):
             xml = xml.decode("utf-16")
@@ -133,38 +135,154 @@ def schedule_status(xml, app, now):
     root = ElementTree.fromstring(xml)
     action = root.find("{*}Actions/{*}Exec")
     if action is None or Path(action.findtext("{*}WorkingDirectory") or "") != app:
-        return ""
+        return empty
     if root.findtext("{*}Settings/{*}Enabled") == "false":
-        return "每日计划已暂停"
+        return {"registered": True, "enabled": False, "time": "", "due": "paused", "status": "每日计划已暂停"}
     trigger = root.find("{*}Triggers/{*}CalendarTrigger")
     if trigger is None or trigger.find("{*}ScheduleByDay") is None:
-        return ""
+        return {"registered": True, "enabled": False, "time": "", "due": "", "status": ""}
     if trigger.findtext("{*}Enabled") == "false":
-        return "每日触发器已暂停"
+        return {"registered": True, "enabled": False, "time": "", "due": "paused", "status": "每日触发器已暂停"}
     start = datetime.fromisoformat(trigger.findtext("{*}StartBoundary")).astimezone()
     now = now.astimezone()
     today = (now.astimezone(CST) - timedelta(hours=4)).date()
+    time_str = start.strftime("%H:%M")
     # A 02:00 trigger belongs to the previous CN game day. Local Windows
     # time may also differ from Beijing time.
     for offset in (-1, 0, 1):
         date = now.date() + timedelta(days=offset)
         due = datetime.combine(date, start.time()).astimezone()
         if (due.astimezone(CST) - timedelta(hours=4)).date() == today and due.date() >= start.date():
-            return ("未到计划时间 " if now < due else "已过计划时间 ") + due.strftime("%H:%M") + "（本地）"
-    return ""
+            upcoming = now < due
+            status = ("未到计划时间 " if upcoming else "已过计划时间 ") + due.strftime("%H:%M") + "（本地）"
+            return {"registered": True, "enabled": True, "time": due.strftime("%H:%M"),
+                    "due": "upcoming" if upcoming else "overdue", "status": status}
+    return {"registered": True, "enabled": True, "time": time_str, "due": "", "status": ""}
+
+
+def schedule_status(xml, app, now):
+    return schedule_info(xml, app, now)["status"]
+
+
+def query_schedule_info(now, app=None):
+    empty = {"registered": False, "enabled": False, "time": "", "due": "", "status": ""}
+    try:
+        result = subprocess.run(["schtasks.exe", "/query", "/tn", r"\MAA-Arknights-Daily", "/xml"],
+                                capture_output=True, timeout=4, creationflags=subprocess.CREATE_NO_WINDOW)
+        if result.returncode == 0:
+            return schedule_info(result.stdout, Path(app) if app else Path(__file__).resolve().parent, now)
+    except (OSError, ValueError, TypeError, ElementTree.ParseError, subprocess.TimeoutExpired):
+        pass
+    return empty
 
 
 def registered_schedule(instance, now):
     try:
         if load_config().instance != instance:
             return ""
-        result = subprocess.run(["schtasks.exe", "/query", "/tn", r"\MAA-Arknights-Daily", "/xml"],
-                                capture_output=True, timeout=4, creationflags=subprocess.CREATE_NO_WINDOW)
-        if result.returncode == 0:
-            return schedule_status(result.stdout, Path(__file__).resolve().parent, now)
-    except (OSError, ValueError, TypeError, ElementTree.ParseError, subprocess.TimeoutExpired):
-        pass
-    return ""
+        return query_schedule_info(now)["status"]
+    except (OSError, ValueError, TypeError):
+        return ""
+
+
+def is_run_active(state):
+    lock_path = Path(state) / "run.lock"
+    if not lock_path.is_file():
+        return False
+    try:
+        import msvcrt
+        with lock_path.open("r+b") as lock:
+            lock.seek(0)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                return True
+            try:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+            return False
+    except OSError:
+        return False
+
+
+def day_status(state, instance, day):
+    folder = Path(state) / "runs" / ("mumu-" + instance) / day
+    success = read_json(folder / "success.json")
+    finished = success.get("finished_at")
+    if finished:
+        hhmm = finished[11:16] if len(finished) >= 16 else ""
+        return {"day": day, "status": "done", "finished_at": hhmm,
+                "label": f"{day} 已完成（{hhmm}）" if hhmm else f"{day} 已完成",
+                "failure_stage": "", "failure_kind": ""}
+    failure = read_json(folder / "last_failure.json")
+    if failure.get("stage"):
+        kind = failure.get("kind") or "failure"
+        stage = failure["stage"]
+        return {"day": day, "status": "login" if kind == "login" else "failed", "finished_at": "",
+                "label": f"{day} {'等待登录' if kind == 'login' else '未完成'}",
+                "failure_stage": stage, "failure_kind": kind}
+    notif_dir = folder / "notifications"
+    if notif_dir.is_dir():
+        if (notif_dir / "login.sent").is_file():
+            return {"day": day, "status": "login", "finished_at": "", "label": f"{day} 等待登录",
+                    "failure_stage": "Login", "failure_kind": "login"}
+        failed_markers = sorted(notif_dir.glob("failed-*.sent"))
+        if failed_markers:
+            stage = failed_markers[-1].stem.removeprefix("failed-")
+            return {"day": day, "status": "failed", "finished_at": "", "label": f"{day} 未完成",
+                    "failure_stage": stage, "failure_kind": "failure"}
+    label, _ = day_report(state, instance, day)
+    if "等待登录" in label:
+        return {"day": day, "status": "login", "finished_at": "", "label": f"{day} 等待登录",
+                "failure_stage": "Login", "failure_kind": "login"}
+    if "暂无运行记录" not in label:
+        return {"day": day, "status": "failed", "finished_at": "", "label": f"{day} 未完成",
+                "failure_stage": "Tasks", "failure_kind": "failure"}
+    return {"day": day, "status": "empty", "finished_at": "", "label": f"{day} 无记录",
+            "failure_stage": "", "failure_kind": ""}
+
+
+def launcher_status(state, instance, now, *, sched=None, running=None):
+    sched = sched if sched is not None else query_schedule_info(now)
+    is_running = is_run_active(state) if running is None else bool(running)
+    active = read_active_run(state_dir=state) if is_running else None
+    today = (now.astimezone(CST) - timedelta(hours=4)).date()
+    valid_inst = bool(instance) and bool(re.fullmatch(r"0|[1-9][0-9]*", str(instance)))
+    days = []
+    summary = ""
+    report_text = ""
+    if valid_inst:
+        inst_str = str(instance)
+        # Oldest -> newest (index 0 = 6 days ago, index 6 = today)
+        days = [day_status(state, inst_str, (today - timedelta(days=i)).isoformat()) for i in range(6, -1, -1)]
+        rep = report(state, inst_str, now, sched["status"] if sched.get("registered") else "")
+        summary = rep["summary"]
+        report_text = rep["report"]
+    else:
+        days = [{"day": (today - timedelta(days=i)).isoformat(), "status": "empty",
+                 "finished_at": "", "label": "无记录", "failure_stage": "", "failure_kind": ""}
+                for i in range(6, -1, -1)]
+    today_info = days[-1]
+    today_done = today_info["status"] == "done"
+    needs_attention = (not today_done) and today_info["status"] in ("failed", "login")
+    return {
+        "running": is_running,
+        "active_run": active,
+        "scheduled": bool(sched.get("registered")),
+        "schedule_enabled": bool(sched.get("registered") and sched.get("enabled")),
+        "schedule_time": sched.get("time", ""),
+        "schedule_due": sched.get("due", ""),
+        "today_done": today_done,
+        "today_finished_at": today_info.get("finished_at", ""),
+        "needs_attention": needs_attention,
+        "failure_stage": today_info.get("failure_stage", "") if needs_attention else "",
+        "failure_kind": today_info.get("failure_kind", "") if needs_attention else "",
+        "days": days,
+        "summary": summary,
+        "report": report_text,
+    }
 
 
 def report(state, instance, now, schedule=""):
@@ -182,4 +300,8 @@ def report(state, instance, now, schedule=""):
 
 if __name__ == "__main__":
     now = datetime.now(CST)
-    print(json.dumps(report(STATE_DIR, sys.argv[1], now, registered_schedule(sys.argv[1], now)), ensure_ascii=False))
+    if len(sys.argv) >= 2 and sys.argv[1] == "--status":
+        inst = sys.argv[2] if len(sys.argv) >= 3 else ""
+        print(json.dumps(launcher_status(STATE_DIR, inst, now), ensure_ascii=False))
+    else:
+        print(json.dumps(report(STATE_DIR, sys.argv[1], now, registered_schedule(sys.argv[1], now)), ensure_ascii=False))

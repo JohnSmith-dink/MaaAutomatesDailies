@@ -13,6 +13,17 @@ import time
 import xml.etree.ElementTree as ET
 
 from game_update import PACKAGE
+from mad_progress import emit_progress
+
+TASK_LABELS = {
+    "StartUp": "启动游戏",
+    "Recruit": "公开招募",
+    "Infrast": "基建",
+    "Fight": "作战",
+    "Mall": "信用商店",
+    "Visit": "好友访问",
+    "Award": "领取奖励",
+}
 
 
 PROFILE = Path(__file__).with_name("daily_tasks.json")
@@ -285,13 +296,22 @@ def run(args, parent_lost=None):
         finished_this_run = set()
         next_probe = time.monotonic() + 150
         missed_probes = 0
+        task_order = {task_name: idx for idx, task_name in enumerate(pending, start=1)}
+        task_count = len(pending)
+        active_label = "准备执行日常"
+        active_index = 0
+        last_progress = time.monotonic()
         while True:
             check_parent(parent_lost)
-            if time.monotonic() >= next_probe:
+            now_mono = time.monotonic()
+            if now_mono >= next_probe:
                 missed_probes = 0 if screen_available(args.adb, args.serial) else missed_probes + 1
                 if missed_probes >= 3:
                     raise DeviceConnectionError("MaaCore error: ScreencapFailed (three failed device probes)")
-                next_probe = time.monotonic() + (20 if missed_probes else 150)
+                next_probe = now_mono + (20 if missed_probes else 150)
+            if active_index > 0 and now_mono - last_progress >= 8:
+                emit_progress("daily", f"正在做：{active_label}", index=active_index, count=task_count, persist=True)
+                last_progress = now_mono
             try:
                 code, info = events.get(timeout=0.25)
             except Empty:
@@ -309,6 +329,10 @@ def run(args, parent_lost=None):
                 raise RuntimeError(f"MaaCore error: {info.get('what') or code}")
             if code == 10001:
                 emit(f"START {name}")
+                active_label = TASK_LABELS.get(name, name)
+                active_index = task_order.get(name, active_index + 1)
+                emit_progress("daily", f"正在做：{active_label}", index=active_index, count=task_count, persist=True)
+                last_progress = time.monotonic()
                 next_probe = time.monotonic() + 150
                 missed_probes = 0
             elif code == 10002 and name in pending:

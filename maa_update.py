@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -20,6 +21,7 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from maa_config import STATE_DIR, load_config
+from mad_progress import emit_progress, heartbeat
 
 
 CACHE = STATE_DIR / "downloads"
@@ -99,13 +101,42 @@ def official_resources():
     return commit, timestamp, patch
 
 
-def fetch_file(url, dest):
-    subprocess.run(
-        ["curl.exe", "--fail", "--silent", "--show-error", "--location",
-         "--retry", "2", "--connect-timeout", "20", "--max-time", "600",
-         "--proto", "=https", "--proto-redir", "=https", "--output", str(dest), url],
-        check=True, timeout=1850,
-    )
+def fetch_file(url, dest, *, step=None, label=None, total_bytes=0):
+    dest = Path(dest)
+    stop = threading.Event()
+    watcher = None
+    if step and label:
+        total_mb = round(total_bytes / (1024 * 1024)) if total_bytes > 0 else None
+        emit_progress(step, label, done=0, total=total_mb, unit="MB")
+
+        def watch():
+            while not stop.wait(2.0):
+                try:
+                    done_mb = dest.stat().st_size // (1024 * 1024)
+                except OSError:
+                    done_mb = 0
+                emit_progress(step, label, done=done_mb, total=total_mb, unit="MB")
+
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+    try:
+        subprocess.run(
+            ["curl.exe", "--fail", "--silent", "--show-error", "--location",
+             "--retry", "2", "--connect-timeout", "20", "--max-time", "600",
+             "--proto", "=https", "--proto-redir", "=https", "--output", str(dest), url],
+            check=True, timeout=1850,
+        )
+    finally:
+        stop.set()
+        if watcher is not None:
+            watcher.join(timeout=1.0)
+        if step and label:
+            try:
+                done_mb = dest.stat().st_size // (1024 * 1024)
+            except OSError:
+                done_mb = 0
+            total_mb = round(total_bytes / (1024 * 1024)) if total_bytes > 0 else None
+            emit_progress(step, label, done=done_mb, total=total_mb, unit="MB")
 
 
 def release_zip(asset):
@@ -124,7 +155,8 @@ def release_zip(asset):
     if not matches(path):
         with tempfile.TemporaryDirectory(dir=CACHE) as temp:
             download = Path(temp) / path.name
-            fetch_file(asset["browser_download_url"], download)
+            fetch_file(asset["browser_download_url"], download,
+                       step="maa", label="正在下载 MAA", total_bytes=int(asset.get("size") or 0))
             if not matches(download):
                 raise ValueError("MAA release failed GitHub size or SHA-256 verification")
             os.replace(download, path)
@@ -212,8 +244,10 @@ def apply_resources(stage, work, revision, expected):
     if resource_version(stage) >= expected:
         return
     archive = work / "resource.zip"
-    fetch_file(f"https://codeload.github.com/MaaAssistantArknights/MaaResource/zip/{revision}", archive)
-    extract(archive, stage, f"MaaResource-{revision}/resource/")
+    fetch_file(f"https://codeload.github.com/MaaAssistantArknights/MaaResource/zip/{revision}", archive,
+               step="maa", label="正在下载 MAA 资源")
+    with heartbeat("maa", "正在解压 MAA 资源"):
+        extract(archive, stage, f"MaaResource-{revision}/resource/")
     if resource_version(stage) != expected:
         raise ValueError("MaaResource archive did not match the requested revision")
 
@@ -277,6 +311,7 @@ def ensure_maa(install=None, *, check_only=False):
             restore_if_needed(install / "resource", previous_resources)
         if not (install / "MAA.exe").is_file():
             raise FileNotFoundError(f"MAA.exe missing at {install}")
+        emit_progress("maa", "正在检查 MAA 版本")
         installed = core_version(install)
         stable, asset = release_info()
         revision, expected_resource, patch = official_resources()
@@ -302,7 +337,9 @@ def ensure_maa(install=None, *, check_only=False):
             work = Path(workdir)
             stage = work / "ready"
             if upgrade:
-                extract(release_zip(asset), stage)
+                archive = release_zip(asset)
+                with heartbeat("maa", "正在解压 MAA"):
+                    extract(archive, stage)
                 if core_version(stage) != stable:
                     raise ValueError("Downloaded MaaCore DLL version mismatch")
                 for directory in ("config", "data"):
@@ -313,8 +350,9 @@ def ensure_maa(install=None, *, check_only=False):
             if upgrade or refresh:
                 apply_resources(stage / "resource", work, revision, expected_resource)
             save_patch(stage, patch)
-            validate_resources(stage if upgrade else install, stage if upgrade or refresh else install,
-                               stage / "cache", work)
+            with heartbeat("maa", "正在校验 MAA 资源"):
+                validate_resources(stage if upgrade else install, stage if upgrade or refresh else install,
+                                   stage / "cache", work)
             if upgrade:
                 promote(install, stage, previous)
                 print(f"MAA updated to {stable}. Previous installation: {previous}", flush=True)

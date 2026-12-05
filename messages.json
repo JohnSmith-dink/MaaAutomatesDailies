@@ -1,0 +1,103 @@
+{
+  "Config": {
+    "title": "配置有误，无法继续",
+    "advice": "无法读取软件位置或模拟器设置。请在高级设置中确认目录和模拟器，再点重试。",
+    "action": "retry"
+  },
+  "Maa": {
+    "title": "MAA 准备失败",
+    "advice": "MAA 下载或更新未成功。请检查网络连接，并确认 MAA 没有在后台运行其他任务。",
+    "action": "retry"
+  },
+  "MumuInstall": {
+    "title": "模拟器尚未安装完成",
+    "advice": "请先在模拟器安装向导中完成安装，再点击重试。",
+    "action": "retry"
+  },
+  "Emulator": {
+    "title": "无法启动或连接模拟器",
+    "advice": "模拟器未能正常开机或连接。请先打开模拟器确认能正常启动，再重试。",
+    "action": "open_emulator"
+  },
+  "Device": {
+    "title": "模拟器画面或连接异常",
+    "advice": "已尝试重启模拟器，但仍无法读取游戏画面。请打开模拟器检查运行状态，再重试。",
+    "action": "open_emulator"
+  },
+  "Game": {
+    "title": "游戏安装或更新失败",
+    "advice": "无法安装或更新明日方舟。请检查电脑与模拟器的网络连接和剩余存储空间。",
+    "action": "open_emulator"
+  },
+  "Home": {
+    "title": "未能识别游戏首页",
+    "advice": "请打开模拟器确认已进入游戏首页、关掉公告，并将游戏切到日间主题后重试。",
+    "action": "open_emulator"
+  },
+  "StartUp": {
+    "title": "未能进入游戏首页",
+    "advice": "游戏未能自动进入首页。请打开模拟器检查是否需要登录、游戏维护或资源下载。",
+    "action": "open_emulator"
+  },
+  "Tasks": {
+    "title": "日常任务未能全部完成",
+    "advice": "部分日常未能跑完。请打开模拟器确认游戏画面正常，再点重试。",
+    "action": "retry"
+  },
+  "Resources": {
+    "title": "游戏资源尚未更新完成",
+    "advice": "请打开模拟器完成游戏内资源下载并回到首页，再点重试。",
+    "action": "open_emulator"
+  },
+  "Shutdown": {
+    "title": "模拟器未能自动关闭",
+    "notify_title": "模拟器未能正常关闭",
+    "advice": "今天的日常已完成，但模拟器未能自动关闭，必要时请手动关闭。",
+    "action": "open_emulator"
+  },
+  "Fight": {
+    "title": "作战未能完成",
+    "advice": "请确认作战关卡已解锁且可以使用代理指挥，然后点重试。",
+    "action": "retry"
+  },
+  "Recruit": {
+    "title": "公开招募未能完成",
+    "advice": "请检查公开招募栏位和招募许可状态，再点重试。",
+    "action": "retry"
+  },
+  "Infrast": {
+    "title": "基建任务未能完成",
+    "advice": "请检查基建界面是否能正常进入，再点重试。",
+    "action": "retry"
+  },
+  "Mall": {
+    "title": "信用商店未能完成",
+    "advice": "请检查信用商店界面，再点重试。",
+    "action": "retry"
+  },
+  "Award": {
+    "title": "奖励领取未能完成",
+    "advice": "请检查任务奖励页面，再点重试。",
+    "action": "retry"
+  },
+  "Visit": {
+    "title": "好友访问未能完成",
+    "advice": "请检查好友界面，再点重试。",
+    "action": "retry"
+  },
+  "Login": {
+    "title": "需要登录游戏账号",
+    "advice": "请在模拟器中登录明日方舟、关掉公告并停在游戏首页，然后点重试继续。",
+    "action": "login"
+  },
+  "Network": {
+    "title": "网络连接失败",
+    "advice": "无法连接到下载或版本服务器。请检查网络是否通畅后点重试。",
+    "action": "retry"
+  },
+  "Unknown": {
+    "title": "本次运行未能完成",
+    "advice": "遇到了意外问题。请先点重试；如果反复出现，请导出诊断包用于排查。",
+    "action": "retry"
+  }
+}

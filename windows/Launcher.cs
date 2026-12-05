@@ -19,7 +19,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.9.0.0")]
+[assembly: AssemblyVersion("0.10.0.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -57,12 +57,12 @@ namespace MaaAutomatesDailies
                     // The installer must be able to replace this executable immediately.
                     OpenWhenReady();
                 }
-                else MessageBox.Show(ex.Message, "无法打开安装目录", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                else MessageBox.Show("无法打开程序所在目录，请稍后重试。", "无法打开程序", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
-            catch (UnauthorizedAccessException ex)
+            catch (UnauthorizedAccessException)
             {
-                MessageBox.Show(ex.Message, "无法打开安装目录", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("没有访问程序目录的权限，请检查后重试。", "无法打开程序", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
             bool first;
@@ -71,7 +71,7 @@ namespace MaaAutomatesDailies
             {
                 if (first) Application.Run(new Launcher(installation != null));
                 else if (args.Length == 1 && args[0] == "--from-notification") OpenWhenReady();
-                else MessageBox.Show("这个目录的 MaaAutomatesDailies 窗口已经打开。", "MaaAutomatesDailies", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else MessageBox.Show("启动器窗口已经打开了。", "MaaAutomatesDailies", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
 
@@ -131,6 +131,48 @@ namespace MaaAutomatesDailies
         public string mumu_dir { get; set; }
         public int? instance { get; set; }
         public string daily_time { get; set; }
+    }
+
+    internal sealed class StageMessage
+    {
+        public string title { get; set; }
+        public string advice { get; set; }
+        public string action { get; set; }
+        public string notify_title { get; set; }
+    }
+
+    internal sealed class DayEntry
+    {
+        public string day { get; set; }
+        public string status { get; set; }
+        public string finished_at { get; set; }
+        public string label { get; set; }
+        public string failure_stage { get; set; }
+        public string failure_kind { get; set; }
+    }
+
+    internal sealed class LauncherStatus
+    {
+        public bool running { get; set; }
+        public Dictionary<string, object> active_run { get; set; }
+        public bool scheduled { get; set; }
+        public bool schedule_enabled { get; set; }
+        public string schedule_time { get; set; }
+        public string schedule_due { get; set; }
+        public bool today_done { get; set; }
+        public string today_finished_at { get; set; }
+        public bool needs_attention { get; set; }
+        public string failure_stage { get; set; }
+        public string failure_kind { get; set; }
+        public DayEntry[] days { get; set; }
+        public string summary { get; set; }
+        public string report { get; set; }
+    }
+
+    internal sealed class DiagnosticsReply
+    {
+        public string path { get; set; }
+        public string error { get; set; }
     }
 
     internal sealed class CommandFailed : Exception
@@ -199,22 +241,33 @@ namespace MaaAutomatesDailies
 
     internal sealed class Launcher : Form, IMessageFilter
     {
+        private static readonly string[] StepKeys = { "maa", "mumu", "game", "login", "daily" };
+        private static readonly string[] StepNames = { "准备 MAA", "准备模拟器", "准备游戏", "登录游戏", "执行日常" };
+
         private readonly string root = AppDomain.CurrentDomain.BaseDirectory;
         private string AppFolder { get { return Path.Combine(root, "app"); } }
         private string Python { get { return Path.Combine(root, "runtime", "python.exe"); } }
         private string ConfigPath { get { return Path.Combine(AppFolder, "config.local.json"); } }
 
         private readonly Color ink = Color.FromArgb(30, 48, 50);
+        private readonly Color muted = Color.FromArgb(105, 120, 122);
         private readonly Color accent = Color.FromArgb(27, 106, 90);
         private readonly Color mist = Color.FromArgb(245, 248, 247);
+        private readonly Color cardErrorBg = Color.FromArgb(253, 244, 244);
+        private readonly Color cardErrorBorder = Color.FromArgb(228, 178, 178);
+        private readonly Color danger = Color.FromArgb(178, 34, 34);
+
         private readonly List<Control> controlsDuringIdle = new List<Control>();
         private readonly JavaScriptSerializer json = new JavaScriptSerializer();
+        private readonly ToolTip tips = new ToolTip();
+        private readonly Dictionary<string, StageMessage> messages;
+
+        // Advanced settings controls
         private readonly TextBox maa = new TextBox();
         private readonly TextBox mumu = new TextBox();
         private readonly ComboBox devices = new ComboBox();
         private readonly DateTimePicker dailyTime = new DateTimePicker();
         private readonly TextBox output = new TextBox();
-        private readonly Label status = new Label();
         private readonly LinkLabel historyLink = new LinkLabel { AutoEllipsis = true, Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft, Text = "近七天运行记录" };
         private Form historyWindow;
@@ -222,10 +275,50 @@ namespace MaaAutomatesDailies
             ScrollBars = ScrollBars.Vertical, BackColor = Color.White, AccessibleName = "近七天运行记录" };
         private string historyReport = "";
         private bool readingHistory;
-        private readonly Button managed;
-        private readonly Button schedule;
         private readonly LinkLabel advancedToggle = new LinkLabel();
         private readonly TableLayoutPanel details = new TableLayoutPanel();
+
+        // Home 4-state panels
+        private readonly Panel homeHost = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        // State A: Unmanaged
+        private readonly TableLayoutPanel panelUnmanaged = new TableLayoutPanel();
+        private readonly Button startManagedButton;
+        // State B: Running
+        private readonly TableLayoutPanel panelRunning = new TableLayoutPanel();
+        private readonly Label[] stepLabels = new Label[5];
+        private readonly Label progressDetail = new Label();
+        private readonly ProgressBar progressBar = new ProgressBar();
+        // State C: Managed
+        private readonly TableLayoutPanel panelManaged = new TableLayoutPanel();
+        private readonly Label managedStatusLabel = new Label();
+        private readonly Label managedNoticeLabel = new Label();
+        private readonly TableLayoutPanel managedCheckin = new TableLayoutPanel();
+        private readonly Panel managedTimeEditor = new Panel();
+        private readonly DateTimePicker managedTimePicker = new DateTimePicker();
+        private readonly Button managedRunNowButton;
+        private readonly LinkLabel changeTimeLink = new LinkLabel();
+        // State D: Needs attention (failure card)
+        private readonly TableLayoutPanel panelAttention = new TableLayoutPanel();
+        private readonly Label failureTitleLabel = new Label();
+        private readonly Label failureAdviceLabel = new Label();
+        private readonly Button failurePrimaryButton = new Button();
+        private readonly Button failureRunNowButton = new Button();
+        private readonly Button failureExportButton = new Button();
+        private readonly Label failureNoticeLabel = new Label();
+        private readonly TableLayoutPanel attentionCheckin = new TableLayoutPanel();
+
+        // Runtime state
+        private LauncherStatus latestStatus;
+        private string currentStep = "maa";
+        private string currentProgressText = "正在准备…";
+        private int currentProgressPercent = -1;
+        private string lastErrorStage;
+        private string lastErrorKind;
+        private string sessionFailureStage;
+        private string sessionFailureKind;
+        private string failureActionMode = "retry";
+        private bool editingTime;
+
         private bool advanced, detectionStarted;
         private int? chosenInstance;
         private string chosenInstall;
@@ -245,70 +338,65 @@ namespace MaaAutomatesDailies
         public Launcher(bool installed)
         {
             this.installed = installed;
+            messages = LoadMessages();
             SuspendLayout();
             Font = new Font("Microsoft YaHei UI", 9F);
             ForeColor = ink;
             BackColor = Color.White;
             Text = "MaaAutomatesDailies · 明日方舟";
             StartPosition = FormStartPosition.CenterScreen;
-            MinimumSize = new Size(625, 295);
-            ClientSize = new Size(690, 272);
+            MinimumSize = new Size(640, 355);
+            ClientSize = new Size(700, 340);
 
-            var rows = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new Padding(22, 12, 22, 12) };
+            var rows = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(22, 12, 22, 12) };
             rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach (int height in new[] { 49, 29, 52, 9, 62, 34 })
-                rows.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
-            rows.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            rows.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));   // 0: Title
+            rows.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));   // 1: Subtitle
+            rows.RowStyles.Add(new RowStyle(SizeType.Absolute, 198));  // 2: Home state card
+            rows.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));   // 3: Links row
+            rows.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 4: Advanced details
             Controls.Add(rows);
 
-            var title = Caption("MaaAutomatesDailies", 22, true);
+            var title = Caption("MaaAutomatesDailies", 21, true);
             title.ForeColor = accent;
             rows.Controls.Add(title, 0, 0);
-            rows.Controls.Add(Caption("到点更新 MAA 和游戏，跑完日常后关闭模拟器。", 9, false), 0, 1);
-            var quick = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 5, RowCount = 1 };
-            foreach (int width in new[] { 76, 90, 120 })
-                quick.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
-            quick.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            quick.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 136));
-            quick.Controls.Add(Caption("每日时间", 10, true), 0, 0);
+            var subtitle = Caption("到点更新 MAA 和游戏，跑完日常后关闭模拟器。", 9, false);
+            subtitle.ForeColor = muted;
+            rows.Controls.Add(subtitle, 0, 1);
+
+            // Configure dailyTime picker (used in State A and config)
             dailyTime.Format = DateTimePickerFormat.Custom;
             dailyTime.CustomFormat = "HH':'mm";
             dailyTime.ShowUpDown = true;
             dailyTime.Value = DateTime.Today.AddHours(12).AddMinutes(30);
-            dailyTime.Width = 80;
+            dailyTime.Width = 84;
             dailyTime.Anchor = AnchorStyles.Left;
             dailyTime.AccessibleName = "每日运行时间（Windows 本地时间，24 小时制）";
             controlsDuringIdle.Add(dailyTime);
-            quick.Controls.Add(dailyTime, 1, 0);
-            schedule = ActionButton("应用每日计划", "正在更新 Windows 定时任务", Schedule);
-            schedule.Dock = DockStyle.None;
-            schedule.Anchor = AnchorStyles.Left;
-            schedule.Width = 110;
-            schedule.Visible = File.Exists(ConfigPath);
-            quick.Controls.Add(schedule, 2, 0);
-            managed = ActionButton("一键托管", "正在准备托管", EnableManaged);
-            managed.Margin = new Padding(0, 6, 0, 6);
-            managed.FlatStyle = FlatStyle.Flat;
-            managed.BackColor = accent;
-            managed.ForeColor = Color.White;
-            managed.FlatAppearance.BorderColor = accent;
-            quick.Controls.Add(managed, 4, 0);
-            rows.Controls.Add(quick, 0, 2);
-            status.Text = "点击“一键托管”，将自动准备组件、设置每日计划并立即运行一次。";
-            status.TextAlign = ContentAlignment.MiddleLeft;
-            status.BackColor = mist;
-            status.Padding = new Padding(10, 0, 10, 0);
-            status.Dock = DockStyle.Fill;
-            status.Margin = Padding.Empty;
-            rows.Controls.Add(status, 0, 4);
+
+            // Build 4 home panels
+            startManagedButton = PrimaryButton("开始托管", "正在准备托管", EnableManaged);
+            managedRunNowButton = PrimaryButton("立即运行一次", "正在运行日常", () => RunDailyNow());
+            BuildStateA();
+            BuildStateB();
+            BuildStateC();
+            BuildStateD();
+
+            homeHost.Controls.Add(panelUnmanaged);
+            homeHost.Controls.Add(panelRunning);
+            homeHost.Controls.Add(panelManaged);
+            homeHost.Controls.Add(panelAttention);
+            rows.Controls.Add(homeHost, 0, 2);
+
+            // Links row
             advancedToggle.Text = "高级设置与日志";
             advancedToggle.AutoSize = true;
-            advancedToggle.Anchor = AnchorStyles.Left;
+            advancedToggle.Anchor = AnchorStyles.Right;
             advancedToggle.LinkColor = accent;
             advancedToggle.LinkClicked += async delegate {
                 SetAdvanced(!advanced);
                 if (advanced && !busy && !detectionStarted)
-                    await Execute("正在检测安装和实例", () => Detect(false));
+                    await Execute("正在检测软件与模拟器", () => Detect(false), false);
             };
             var links = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, RowCount = 1, ColumnCount = 2 };
             links.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -317,7 +405,9 @@ namespace MaaAutomatesDailies
             historyLink.LinkClicked += delegate { ShowHistory(); };
             links.Controls.Add(historyLink, 0, 0);
             links.Controls.Add(advancedToggle, 1, 0);
-            rows.Controls.Add(links, 0, 5);
+            rows.Controls.Add(links, 0, 3);
+
+            // Advanced settings & logs
             details.Dock = DockStyle.Fill;
             details.Margin = Padding.Empty;
             details.ColumnCount = 1;
@@ -327,7 +417,7 @@ namespace MaaAutomatesDailies
             details.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
             details.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             details.Visible = false;
-            rows.Controls.Add(details, 0, 6);
+            rows.Controls.Add(details, 0, 4);
 
             var settings = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, RowCount = 3, ColumnCount = 4 };
             settings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 86));
@@ -338,11 +428,11 @@ namespace MaaAutomatesDailies
             details.Controls.Add(settings, 0, 0);
             AddPath(settings, 0, "MAA 目录", maa, "下载 MAA…", DownloadMaa);
             AddPath(settings, 1, "MuMu 目录", mumu, "下载安装器…", DownloadMumu);
-            settings.Controls.Add(Caption("MuMu 实例", 9, false), 0, 2);
+            settings.Controls.Add(Caption("模拟器", 9, false), 0, 2);
             devices.Dock = DockStyle.Fill;
             devices.Margin = new Padding(1, 7, 6, 4);
             devices.DropDownStyle = ComboBoxStyle.DropDown;
-            devices.AccessibleName = "MuMu 实例，可选择名称或输入数字索引";
+            devices.AccessibleName = "模拟器，可选择名称或输入数字索引";
             devices.TextChanged += delegate {
                 int? index = CurrentIndex();
                 if (!fillingDevices && index.HasValue) RememberInstance(index);
@@ -353,15 +443,18 @@ namespace MaaAutomatesDailies
             };
             controlsDuringIdle.Add(devices);
             settings.Controls.Add(devices, 1, 2);
-            settings.Controls.Add(ActionButton("自动检测", "正在检测安装和实例", () => Detect(true)), 2, 2);
-            settings.Controls.Add(ActionButton("保存配置", "正在保存配置", () => { SaveConfig(); return Task.FromResult("配置已保存。如需更新 Windows 定时任务，请点击“应用每日计划”。"); }), 3, 2);
+            settings.Controls.Add(ActionButton("自动检测", "正在检测软件与模拟器", () => Detect(true), false), 2, 2);
+            settings.Controls.Add(ActionButton("保存配置", "正在保存配置", () => {
+                SaveConfig();
+                return Task.FromResult("配置已保存。");
+            }, false), 3, 2);
 
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty, Padding = new Padding(0, 6, 0, 0) };
-            var daily = ActionButton("运行日常", "正在运行日常", () => RunDaily(false));
+            var daily = ActionButton("运行日常", "正在运行日常", () => RunDaily(false), true);
             daily.Dock = DockStyle.None;
             daily.Width = 116;
             actions.Controls.Add(daily);
-            var check = ActionButton("检查配置与版本", "正在检查配置与版本", () => RunDaily(true));
+            var check = ActionButton("检查配置与版本", "正在检查配置与版本", () => RunDaily(true), false);
             check.Dock = DockStyle.None;
             check.Width = 132;
             actions.Controls.Add(check);
@@ -369,6 +462,7 @@ namespace MaaAutomatesDailies
             open.LinkClicked += delegate { OpenLogDirectory(); };
             actions.Controls.Add(open);
             details.Controls.Add(actions, 0, 1);
+
             output.Multiline = true;
             output.WordWrap = false;
             output.ReadOnly = true;
@@ -380,16 +474,16 @@ namespace MaaAutomatesDailies
             output.Margin = new Padding(0, 3, 0, 0);
             output.AccessibleName = "运行输出";
             details.Controls.Add(output, 0, 2);
+
             Shown += delegate
             {
                 ReadConfig();
-                var historyTimer = new System.Windows.Forms.Timer { Interval = 15000 };
+                RefreshHomeView();
+                var historyTimer = new System.Windows.Forms.Timer { Interval = 5000 };
                 historyTimer.Tick += async delegate { await RefreshHistory(); };
-                FormClosed += delegate { historyTimer.Dispose(); historyText.Dispose(); };
+                FormClosed += delegate { historyTimer.Dispose(); historyText.Dispose(); tips.Dispose(); };
                 historyTimer.Start();
                 BeginInvoke((Action)(async () => await RefreshHistory()));
-                if (File.Exists(ConfigPath))
-                    status.Text = "已载入本机配置。改好时间后可点“应用每日计划”。点“一键托管”会立即跑一次日常。";
                 bool reopened = Environment.GetEnvironmentVariable("MAA_LAUNCHER_UPDATED_REOPEN") == "1";
                 Environment.SetEnvironmentVariable("MAA_LAUNCHER_UPDATED_REOPEN", null);
                 if (installed)
@@ -407,6 +501,652 @@ namespace MaaAutomatesDailies
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
             ResumeLayout(true);
+        }
+
+        private void BuildStateA()
+        {
+            panelUnmanaged.Dock = DockStyle.Fill;
+            panelUnmanaged.BackColor = mist;
+            panelUnmanaged.Padding = new Padding(16, 16, 16, 14);
+            panelUnmanaged.ColumnCount = 1;
+            panelUnmanaged.RowCount = 3;
+            panelUnmanaged.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            panelUnmanaged.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            panelUnmanaged.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+            panelUnmanaged.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var heading = Caption("每天自动帮你清完明日方舟日常", 11, true);
+            panelUnmanaged.Controls.Add(heading, 0, 0);
+
+            var actionRow = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 4, RowCount = 1 };
+            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
+            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 98));
+            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
+            actionRow.Controls.Add(Caption("每日运行时间", 9.5F, false), 0, 0);
+            actionRow.Controls.Add(dailyTime, 1, 0);
+            startManagedButton.Height = 40;
+            startManagedButton.Margin = new Padding(0, 6, 0, 6);
+            actionRow.Controls.Add(startManagedButton, 3, 0);
+            panelUnmanaged.Controls.Add(actionRow, 0, 1);
+
+            var hint = Caption("首次托管会自动准备所需组件并安装游戏，第一次约需 30–60 分钟。", 9, false);
+            hint.ForeColor = muted;
+            panelUnmanaged.Controls.Add(hint, 0, 2);
+        }
+
+        private void BuildStateB()
+        {
+            panelRunning.Dock = DockStyle.Fill;
+            panelRunning.BackColor = mist;
+            panelRunning.Padding = new Padding(16, 14, 16, 14);
+            panelRunning.ColumnCount = 1;
+            panelRunning.RowCount = 4;
+            panelRunning.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            panelRunning.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            panelRunning.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            panelRunning.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            panelRunning.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var heading = Caption("正在运行中…", 11, true);
+            heading.ForeColor = accent;
+            panelRunning.Controls.Add(heading, 0, 0);
+
+            var stepsBar = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 0, 4), ColumnCount = 5, RowCount = 1 };
+            for (int i = 0; i < 5; i++)
+            {
+                stepsBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20));
+                var lbl = new Label {
+                    Text = "○ " + StepNames[i],
+                    Dock = DockStyle.Fill,
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    ForeColor = muted,
+                    Margin = Padding.Empty
+                };
+                stepLabels[i] = lbl;
+                stepsBar.Controls.Add(lbl, i, 0);
+            }
+            panelRunning.Controls.Add(stepsBar, 0, 1);
+
+            progressDetail.Text = "正在准备…";
+            progressDetail.Dock = DockStyle.Fill;
+            progressDetail.TextAlign = ContentAlignment.MiddleLeft;
+            progressDetail.Font = new Font(Font.FontFamily, 9.5F, FontStyle.Regular);
+            panelRunning.Controls.Add(progressDetail, 0, 2);
+
+            var barHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 10) };
+            progressBar.Dock = DockStyle.Top;
+            progressBar.Height = 18;
+            progressBar.Minimum = 0;
+            progressBar.Maximum = 100;
+            progressBar.Style = ProgressBarStyle.Marquee;
+            progressBar.MarqueeAnimationSpeed = 30;
+            barHost.Controls.Add(progressBar);
+            panelRunning.Controls.Add(barHost, 0, 3);
+        }
+
+        private void BuildStateC()
+        {
+            panelManaged.Dock = DockStyle.Fill;
+            panelManaged.BackColor = mist;
+            panelManaged.Padding = new Padding(16, 12, 16, 10);
+            panelManaged.ColumnCount = 1;
+            panelManaged.RowCount = 4;
+            panelManaged.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            panelManaged.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            panelManaged.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+            panelManaged.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+            panelManaged.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            managedStatusLabel.Dock = DockStyle.Fill;
+            managedStatusLabel.TextAlign = ContentAlignment.MiddleLeft;
+            managedStatusLabel.Font = new Font(Font.FontFamily, 11.5F, FontStyle.Bold);
+            managedStatusLabel.ForeColor = ink;
+            panelManaged.Controls.Add(managedStatusLabel, 0, 0);
+
+            managedNoticeLabel.Dock = DockStyle.Fill;
+            managedNoticeLabel.TextAlign = ContentAlignment.MiddleLeft;
+            managedNoticeLabel.ForeColor = accent;
+            managedNoticeLabel.Text = "";
+            panelManaged.Controls.Add(managedNoticeLabel, 0, 1);
+
+            SetupCheckinStrip(managedCheckin);
+            panelManaged.Controls.Add(managedCheckin, 0, 2);
+
+            var bottom = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0) };
+            var normalBar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
+            managedRunNowButton.Dock = DockStyle.None;
+            managedRunNowButton.Width = 132;
+            managedRunNowButton.Height = 34;
+            managedRunNowButton.Margin = new Padding(0, 4, 14, 0);
+            normalBar.Controls.Add(managedRunNowButton);
+
+            changeTimeLink.Text = "修改运行时间 ›";
+            changeTimeLink.AutoSize = true;
+            changeTimeLink.LinkColor = accent;
+            changeTimeLink.Margin = new Padding(4, 12, 0, 0);
+            changeTimeLink.LinkClicked += delegate {
+                managedTimePicker.Value = dailyTime.Value;
+                editingTime = true;
+                managedTimeEditor.Visible = true;
+                managedTimeEditor.BringToFront();
+            };
+            controlsDuringIdle.Add(changeTimeLink);
+            normalBar.Controls.Add(changeTimeLink);
+            bottom.Controls.Add(normalBar);
+
+            // Inline time editor overlay
+            managedTimeEditor.Dock = DockStyle.Fill;
+            managedTimeEditor.BackColor = mist;
+            managedTimeEditor.Visible = false;
+            var editorFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
+            var lbl = new Label { Text = "每天运行时间：", AutoSize = true, Margin = new Padding(0, 10, 6, 0) };
+            managedTimePicker.Format = DateTimePickerFormat.Custom;
+            managedTimePicker.CustomFormat = "HH':'mm";
+            managedTimePicker.ShowUpDown = true;
+            managedTimePicker.Width = 82;
+            managedTimePicker.Margin = new Padding(0, 7, 10, 0);
+            var saveTimeBtn = new Button {
+                Text = "确定并生效", Width = 100, Height = 30, Margin = new Padding(0, 5, 6, 0),
+                FlatStyle = FlatStyle.Flat, BackColor = accent, ForeColor = Color.White
+            };
+            saveTimeBtn.FlatAppearance.BorderColor = accent;
+            saveTimeBtn.Click += async delegate {
+                dailyTime.Value = managedTimePicker.Value;
+                editingTime = false;
+                managedTimeEditor.Visible = false;
+                bool ok = await Execute("正在保存运行时间", () => Schedule(), false);
+                if (ok)
+                {
+                    managedNoticeLabel.Text = "已生效：每天 " + SelectedDailyTime() + " 自动运行。";
+                    await RefreshHistory();
+                }
+            };
+            var cancelTimeBtn = new Button { Text = "取消", Width = 68, Height = 30, Margin = new Padding(0, 5, 0, 0), UseVisualStyleBackColor = true };
+            cancelTimeBtn.Click += delegate {
+                editingTime = false;
+                managedTimeEditor.Visible = false;
+            };
+            editorFlow.Controls.Add(lbl);
+            editorFlow.Controls.Add(managedTimePicker);
+            editorFlow.Controls.Add(saveTimeBtn);
+            editorFlow.Controls.Add(cancelTimeBtn);
+            managedTimeEditor.Controls.Add(editorFlow);
+            bottom.Controls.Add(managedTimeEditor);
+
+            panelManaged.Controls.Add(bottom, 0, 3);
+        }
+
+        private void BuildStateD()
+        {
+            panelAttention.Dock = DockStyle.Fill;
+            panelAttention.BackColor = cardErrorBg;
+            panelAttention.Padding = new Padding(16, 10, 16, 8);
+            panelAttention.ColumnCount = 1;
+            panelAttention.RowCount = 4;
+            panelAttention.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            panelAttention.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            panelAttention.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            panelAttention.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            panelAttention.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            panelAttention.Paint += delegate(object s, PaintEventArgs e) {
+                using (var pen = new Pen(cardErrorBorder))
+                    e.Graphics.DrawRectangle(pen, 0, 0, panelAttention.Width - 1, panelAttention.Height - 1);
+            };
+
+            failureTitleLabel.Dock = DockStyle.Fill;
+            failureTitleLabel.TextAlign = ContentAlignment.MiddleLeft;
+            failureTitleLabel.Font = new Font(Font.FontFamily, 11F, FontStyle.Bold);
+            failureTitleLabel.ForeColor = danger;
+            panelAttention.Controls.Add(failureTitleLabel, 0, 0);
+
+            failureAdviceLabel.Dock = DockStyle.Fill;
+            failureAdviceLabel.TextAlign = ContentAlignment.MiddleLeft;
+            failureAdviceLabel.ForeColor = ink;
+            panelAttention.Controls.Add(failureAdviceLabel, 0, 1);
+
+            var btnRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
+            failurePrimaryButton.Width = 112;
+            failurePrimaryButton.Height = 32;
+            failurePrimaryButton.Margin = new Padding(0, 4, 8, 0);
+            failurePrimaryButton.FlatStyle = FlatStyle.Flat;
+            failurePrimaryButton.BackColor = accent;
+            failurePrimaryButton.ForeColor = Color.White;
+            failurePrimaryButton.FlatAppearance.BorderColor = accent;
+            failurePrimaryButton.Click += async delegate { await OnFailurePrimaryClick(); };
+            controlsDuringIdle.Add(failurePrimaryButton);
+            btnRow.Controls.Add(failurePrimaryButton);
+
+            failureRunNowButton.Text = "立即运行一次";
+            failureRunNowButton.Width = 114;
+            failureRunNowButton.Height = 32;
+            failureRunNowButton.Margin = new Padding(0, 4, 8, 0);
+            failureRunNowButton.UseVisualStyleBackColor = true;
+            failureRunNowButton.Click += async delegate { await Execute("正在运行日常", () => RunDailyNow(), true); };
+            controlsDuringIdle.Add(failureRunNowButton);
+            btnRow.Controls.Add(failureRunNowButton);
+
+            failureExportButton.Text = "导出诊断包";
+            failureExportButton.Width = 104;
+            failureExportButton.Height = 32;
+            failureExportButton.Margin = new Padding(0, 4, 8, 0);
+            failureExportButton.UseVisualStyleBackColor = true;
+            failureExportButton.Click += async delegate { await ExportDiagnostics(); };
+            controlsDuringIdle.Add(failureExportButton);
+            btnRow.Controls.Add(failureExportButton);
+
+            failureNoticeLabel.AutoSize = true;
+            failureNoticeLabel.ForeColor = accent;
+            failureNoticeLabel.Margin = new Padding(4, 11, 0, 0);
+            btnRow.Controls.Add(failureNoticeLabel);
+            panelAttention.Controls.Add(btnRow, 0, 2);
+
+            SetupCheckinStrip(attentionCheckin);
+            panelAttention.Controls.Add(attentionCheckin, 0, 3);
+        }
+
+        private void SetupCheckinStrip(TableLayoutPanel strip)
+        {
+            strip.Dock = DockStyle.Fill;
+            strip.Margin = new Padding(0, 2, 0, 2);
+            strip.ColumnCount = 7;
+            strip.RowCount = 1;
+            strip.ColumnStyles.Clear();
+            strip.RowStyles.Clear();
+            strip.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            for (int i = 0; i < 7; i++)
+            {
+                strip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / 7));
+                var cell = new Label {
+                    Dock = DockStyle.Fill,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    BackColor = Color.White,
+                    ForeColor = muted,
+                    Margin = new Padding(2, 3, 2, 3),
+                    BorderStyle = BorderStyle.FixedSingle,
+                    Cursor = Cursors.Hand,
+                    Text = "·"
+                };
+                cell.Click += delegate { ShowHistory(); };
+                strip.Controls.Add(cell, i, 0);
+            }
+        }
+
+        private void UpdateCheckinStrip(TableLayoutPanel strip, DayEntry[] days)
+        {
+            if (days == null || days.Length != 7) return;
+            for (int i = 0; i < 7; i++)
+            {
+                var cell = strip.Controls[i] as Label;
+                if (cell == null) continue;
+                var d = days[i];
+                string shortDate = (d.day != null && d.day.Length >= 10) ? d.day.Substring(5) : "";
+                string mark = "·";
+                Color fg = muted;
+                Color bg = Color.White;
+                if (d.status == "done")
+                {
+                    mark = "✔";
+                    fg = accent;
+                    bg = Color.FromArgb(236, 248, 244);
+                }
+                else if (d.status == "failed" || d.status == "login")
+                {
+                    mark = "!";
+                    fg = danger;
+                    bg = Color.FromArgb(253, 238, 238);
+                }
+                cell.Text = shortDate + "\r\n" + mark;
+                cell.ForeColor = fg;
+                cell.BackColor = bg;
+                tips.SetToolTip(cell, String.IsNullOrEmpty(d.label) ? shortDate : d.label);
+            }
+        }
+
+        private Dictionary<string, StageMessage> LoadMessages()
+        {
+            var result = new Dictionary<string, StageMessage>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                string path = Path.Combine(AppFolder, "messages.json");
+                if (File.Exists(path))
+                {
+                    var loaded = json.Deserialize<Dictionary<string, StageMessage>>(File.ReadAllText(path, Encoding.UTF8));
+                    if (loaded != null)
+                        foreach (var kv in loaded) result[kv.Key] = kv.Value;
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine(ex.Message);
+            }
+            if (!result.ContainsKey("Unknown"))
+            {
+                result["Unknown"] = new StageMessage {
+                    title = "本次运行未能完成",
+                    advice = "遇到了意外问题。请先点重试；如果反复出现，请导出诊断包用于排查。",
+                    action = "retry"
+                };
+            }
+            return result;
+        }
+
+        private StageMessage MessageForStage(string stage)
+        {
+            StageMessage msg;
+            if (!String.IsNullOrEmpty(stage) && messages.TryGetValue(stage, out msg) && msg != null)
+                return msg;
+            return messages["Unknown"];
+        }
+
+        private void RefreshHomeView()
+        {
+            if (closing || IsDisposed) return;
+
+            bool backgroundRunning = !busy && latestStatus != null && latestStatus.running;
+            bool isRunning = busy || backgroundRunning;
+
+            if (isRunning)
+            {
+                if (backgroundRunning && latestStatus.active_run != null)
+                    ApplyProgressDict(latestStatus.active_run);
+                RenderStepBar();
+                ShowOnlyPanel(panelRunning);
+                return;
+            }
+
+            // Determine State D (Needs attention)
+            string activeFailureStage = sessionFailureStage;
+            string activeFailureKind = sessionFailureKind;
+            if (String.IsNullOrEmpty(activeFailureStage) && latestStatus != null && latestStatus.needs_attention)
+            {
+                activeFailureStage = latestStatus.failure_stage;
+                activeFailureKind = latestStatus.failure_kind;
+            }
+            if (!String.IsNullOrEmpty(activeFailureStage))
+            {
+                var msg = MessageForStage(activeFailureStage);
+                failureTitleLabel.Text = msg.title;
+                failureAdviceLabel.Text = msg.advice;
+                failureActionMode = String.IsNullOrEmpty(msg.action) ? "retry" : msg.action;
+                if (failureActionMode == "open_emulator")
+                {
+                    failurePrimaryButton.Text = "打开模拟器";
+                    failureRunNowButton.Visible = File.Exists(ConfigPath);
+                }
+                else
+                {
+                    failurePrimaryButton.Text = "重试";
+                    failureRunNowButton.Visible = false;
+                }
+                if (latestStatus != null && latestStatus.days != null)
+                {
+                    attentionCheckin.Visible = File.Exists(ConfigPath);
+                    UpdateCheckinStrip(attentionCheckin, latestStatus.days);
+                }
+                else
+                {
+                    attentionCheckin.Visible = false;
+                }
+                ShowOnlyPanel(panelAttention);
+                return;
+            }
+
+            // Determine State C vs State A
+            bool isManaged = File.Exists(ConfigPath) && latestStatus != null && latestStatus.schedule_enabled;
+            if (isManaged)
+            {
+                if (latestStatus.today_done)
+                {
+                    string when = String.IsNullOrEmpty(latestStatus.today_finished_at) ? "" : "（" + latestStatus.today_finished_at + "）";
+                    managedStatusLabel.Text = "✅ 今天的日常已完成" + when;
+                    managedStatusLabel.ForeColor = accent;
+                }
+                else
+                {
+                    string schedTime = String.IsNullOrEmpty(latestStatus.schedule_time) ? SelectedDailyTime() : latestStatus.schedule_time;
+                    if (latestStatus.schedule_due == "overdue")
+                        managedStatusLabel.Text = "⏳ 今天计划 " + schedTime + " 运行，尚未执行";
+                    else
+                        managedStatusLabel.Text = "⏳ 今天将在 " + schedTime + " 运行";
+                    managedStatusLabel.ForeColor = ink;
+                }
+                if (latestStatus.days != null) UpdateCheckinStrip(managedCheckin, latestStatus.days);
+                if (!editingTime) managedTimeEditor.Visible = false;
+                ShowOnlyPanel(panelManaged);
+                return;
+            }
+
+            // Default: State A (Unmanaged)
+            ShowOnlyPanel(panelUnmanaged);
+        }
+
+        private void ShowOnlyPanel(Control target)
+        {
+            panelUnmanaged.Visible = (target == panelUnmanaged);
+            panelRunning.Visible = (target == panelRunning);
+            panelManaged.Visible = (target == panelManaged);
+            panelAttention.Visible = (target == panelAttention);
+        }
+
+        private void RenderStepBar()
+        {
+            int activeIdx = Array.IndexOf(StepKeys, currentStep);
+            if (activeIdx < 0) activeIdx = 0;
+            for (int i = 0; i < StepKeys.Length; i++)
+            {
+                if (i < activeIdx)
+                {
+                    stepLabels[i].Text = "✔ " + StepNames[i];
+                    stepLabels[i].ForeColor = accent;
+                    stepLabels[i].Font = new Font(Font.FontFamily, 9F, FontStyle.Regular);
+                }
+                else if (i == activeIdx)
+                {
+                    stepLabels[i].Text = "● " + StepNames[i];
+                    stepLabels[i].ForeColor = accent;
+                    stepLabels[i].Font = new Font(Font.FontFamily, 9F, FontStyle.Bold);
+                }
+                else
+                {
+                    stepLabels[i].Text = "○ " + StepNames[i];
+                    stepLabels[i].ForeColor = muted;
+                    stepLabels[i].Font = new Font(Font.FontFamily, 9F, FontStyle.Regular);
+                }
+            }
+            progressDetail.Text = currentProgressText;
+            if (currentProgressPercent >= 0)
+            {
+                if (progressBar.Style != ProgressBarStyle.Continuous)
+                    progressBar.Style = ProgressBarStyle.Continuous;
+                progressBar.Value = Math.Max(0, Math.Min(100, currentProgressPercent));
+            }
+            else
+            {
+                if (progressBar.Style != ProgressBarStyle.Marquee)
+                    progressBar.Style = ProgressBarStyle.Marquee;
+            }
+        }
+
+        private void SetProgress(string step, string label, int percent = -1)
+        {
+            if (Array.IndexOf(StepKeys, step) >= 0) currentStep = step;
+            currentProgressText = label;
+            currentProgressPercent = percent;
+            if (!closing && !IsDisposed) RenderStepBar();
+        }
+
+        private void ApplyProgressDict(Dictionary<string, object> data)
+        {
+            if (data == null) return;
+            object evObj;
+            if (data.TryGetValue("event", out evObj) && String.Equals(Convert.ToString(evObj, CultureInfo.InvariantCulture), "error", StringComparison.OrdinalIgnoreCase))
+            {
+                object stObj, kdObj;
+                if (data.TryGetValue("stage", out stObj)) lastErrorStage = Convert.ToString(stObj, CultureInfo.InvariantCulture);
+                if (data.TryGetValue("kind", out kdObj)) lastErrorKind = Convert.ToString(kdObj, CultureInfo.InvariantCulture);
+                return;
+            }
+
+            object stepObj, labelObj;
+            string step = data.TryGetValue("step", out stepObj) ? Convert.ToString(stepObj, CultureInfo.InvariantCulture) : currentStep;
+            string label = data.TryGetValue("label", out labelObj) ? Convert.ToString(labelObj, CultureInfo.InvariantCulture) : currentProgressText;
+
+            int percent = -1;
+            object doneObj, totalObj, unitObj, idxObj, cntObj;
+            if (data.TryGetValue("done", out doneObj))
+            {
+                double done = Convert.ToDouble(doneObj, CultureInfo.InvariantCulture);
+                string unit = data.TryGetValue("unit", out unitObj) ? Convert.ToString(unitObj, CultureInfo.InvariantCulture) : "MB";
+                if (data.TryGetValue("total", out totalObj) && totalObj != null)
+                {
+                    double total = Convert.ToDouble(totalObj, CultureInfo.InvariantCulture);
+                    if (total > 0)
+                    {
+                        label = label + "（已下载 " + Math.Round(done).ToString(CultureInfo.InvariantCulture) + " / " +
+                            Math.Round(total).ToString(CultureInfo.InvariantCulture) + " " + unit + "）";
+                        percent = (int)Math.Min(100, Math.Round(done * 100.0 / total));
+                    }
+                    else
+                    {
+                        label = label + "（已下载 " + Math.Round(done).ToString(CultureInfo.InvariantCulture) + " " + unit + "）";
+                    }
+                }
+                else
+                {
+                    label = label + "（已下载 " + Math.Round(done).ToString(CultureInfo.InvariantCulture) + " " + unit + "）";
+                }
+            }
+            else if (data.TryGetValue("index", out idxObj) && data.TryGetValue("count", out cntObj))
+            {
+                int idx = Convert.ToInt32(idxObj, CultureInfo.InvariantCulture);
+                int cnt = Convert.ToInt32(cntObj, CultureInfo.InvariantCulture);
+                if (cnt > 0)
+                {
+                    label = label + "（第 " + idx + " / " + cnt + " 项）";
+                    percent = (int)Math.Min(100, Math.Round(idx * 100.0 / cnt));
+                }
+            }
+            SetProgress(step, label, percent);
+        }
+
+        private void PostProgress(string jsonLine)
+        {
+            if (closing || IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                var parsed = json.Deserialize<Dictionary<string, object>>(jsonLine);
+                if (parsed == null) return;
+                BeginInvoke((Action)(() => ApplyProgressDict(parsed)));
+            }
+            catch (Exception) { }
+        }
+
+        private async Task OnFailurePrimaryClick()
+        {
+            failureNoticeLabel.Text = "";
+            if (failureActionMode == "open_emulator")
+            {
+                await OpenEmulatorWindow();
+                return;
+            }
+            sessionFailureStage = null;
+            sessionFailureKind = null;
+            bool isManaged = File.Exists(ConfigPath) && latestStatus != null && latestStatus.schedule_enabled;
+            if (isManaged)
+                await Execute("正在运行日常", () => RunDailyNow(), true);
+            else
+                await Execute("正在准备托管", EnableManaged, true);
+        }
+
+        private async Task OpenEmulatorWindow()
+        {
+            try
+            {
+                string dir = InstalledPath(mumu, "MuMu", "mumu-cli.exe", "adb.exe");
+                int? idx = CurrentIndex() ?? chosenInstance;
+                if (!idx.HasValue)
+                {
+                    failureNoticeLabel.Text = "未找到已选模拟器，请先在高级设置确认。";
+                    return;
+                }
+                string cli = Path.Combine(dir, "mumu-cli.exe");
+                string inst = idx.Value.ToString(CultureInfo.InvariantCulture);
+                failureNoticeLabel.Text = "正在打开模拟器…";
+                await Task.Run(() => {
+                    using (var p = Process.Start(new ProcessStartInfo(cli, "control -v " + inst + " launch") {
+                        UseShellExecute = false, CreateNoWindow = true
+                    })) { if (p != null) p.WaitForExit(15000); }
+                    using (var p = Process.Start(new ProcessStartInfo(cli, "control -v " + inst + " show_window") {
+                        UseShellExecute = false, CreateNoWindow = true
+                    })) { if (p != null) p.WaitForExit(10000); }
+                });
+                failureNoticeLabel.Text = "已尝试打开模拟器窗口。";
+            }
+            catch (Exception ex)
+            {
+                Append("打开模拟器失败：" + ex.Message);
+                failureNoticeLabel.Text = "未能自动打开模拟器，请手动启动。";
+            }
+        }
+
+        private async Task ExportDiagnostics()
+        {
+            failureNoticeLabel.Text = "正在打包诊断信息…";
+            try
+            {
+                string version = Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
+                var info = new ProcessStartInfo(Python, "-B -X utf8 " + Quote(Path.Combine(AppFolder, "diagnostics.py")) +
+                    " --version " + Quote(version)) {
+                    WorkingDirectory = AppFolder,
+                    UseShellExecute = false, CreateNoWindow = true,
+                    RedirectStandardOutput = true, RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+                };
+                string stdout = await Task.Run(() => {
+                    using (var p = Process.Start(info)) {
+                        string res = p.StandardOutput.ReadToEnd();
+                        p.WaitForExit();
+                        if (p.ExitCode != 0) throw new IOException("导出诊断包失败");
+                        return res;
+                    }
+                });
+                var reply = json.Deserialize<DiagnosticsReply>(stdout);
+                if (reply == null || !String.IsNullOrEmpty(reply.error) || String.IsNullOrEmpty(reply.path))
+                    throw new IOException("导出诊断包失败");
+                failureNoticeLabel.Text = "诊断包已保存到桌面。";
+                try
+                {
+                    Process.Start(new ProcessStartInfo("explorer.exe", "/select," + Quote(reply.path)) { UseShellExecute = true });
+                }
+                catch (Exception) { }
+            }
+            catch (Exception ex)
+            {
+                Append("导出诊断包失败：" + ex.Message);
+                failureNoticeLabel.Text = "诊断包导出失败，请稍后重试。";
+            }
+        }
+
+        private string ClassifyFailure(Exception ex)
+        {
+            if (!String.IsNullOrEmpty(lastErrorStage)) return lastErrorStage;
+            string msg = ex != null ? (ex.Message ?? "") : "";
+            string lower = msg.ToLowerInvariant();
+            if (ex is FileNotFoundException || ex is DirectoryNotFoundException || ex is InvalidDataException ||
+                msg.Contains("目录") || msg.Contains("配置") || msg.Contains("实例"))
+                return "Config";
+            if (lower.Contains("urlerror") || lower.Contains("httperror") || lower.Contains("timed out") ||
+                lower.Contains("timeout") || lower.Contains("getaddrinfo") || lower.Contains("connection") ||
+                lower.Contains("curl") || lower.Contains("ssl") || lower.Contains("rate limit") ||
+                msg.Contains("网络") || msg.Contains("限流") || msg.Contains("下载不完整"))
+                return "Network";
+            if (waitingForMumu) return "MumuInstall";
+            if (currentStep == "maa") return "Maa";
+            if (currentStep == "mumu") return "Emulator";
+            if (currentStep == "game") return "Game";
+            if (currentStep == "login") return "Login";
+            return "Unknown";
         }
 
         private void ShowHistory()
@@ -427,18 +1167,12 @@ namespace MaaAutomatesDailies
         {
             if (closing || readingHistory) return;
             int? index = CurrentIndex() ?? chosenInstance;
-            if (!index.HasValue)
-            {
-                historyLink.Text = "近七天运行记录";
-                historyReport = "选择 MuMu 实例后即可查看记录。";
-                if (historyWindow != null) historyText.Text = historyReport;
-                return;
-            }
             readingHistory = true;
             try
             {
+                string instArg = index.HasValue ? (" " + index.Value.ToString(CultureInfo.InvariantCulture)) : "";
                 var info = new ProcessStartInfo(Python, "-B -X utf8 " + Quote(Path.Combine(AppFolder, "run_history.py")) +
-                    " " + index.Value.ToString(CultureInfo.InvariantCulture)) { WorkingDirectory = AppFolder,
+                    " --status" + instArg) { WorkingDirectory = AppFolder,
                     UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
                     StandardOutputEncoding = Encoding.UTF8 };
                 string data = await Task.Run(() => {
@@ -449,17 +1183,32 @@ namespace MaaAutomatesDailies
                         return result;
                     }
                 });
-                if (closing || IsDisposed || index != (CurrentIndex() ?? chosenInstance)) return;
-                var report = json.Deserialize<Dictionary<string, string>>(data);
-                historyLink.Text = "近七天记录  ·  " + report["summary"];
-                historyReport = "MuMu 实例 " + index + "  ·  北京时间，每日 04:00 换游戏日\r\n\r\n" +
-                    report["report"].Replace("\n", "\r\n");
+                if (closing || IsDisposed) return;
+                var parsed = json.Deserialize<LauncherStatus>(data);
+                if (parsed == null) return;
+                latestStatus = parsed;
+                if (parsed.today_done)
+                {
+                    sessionFailureStage = null;
+                    sessionFailureKind = null;
+                }
+                if (!index.HasValue || String.IsNullOrEmpty(parsed.summary))
+                {
+                    historyLink.Text = "近七天运行记录";
+                    historyReport = "完成托管配置后即可查看近七天记录。";
+                }
+                else
+                {
+                    historyLink.Text = "近七天记录  ·  " + parsed.summary;
+                    historyReport = "模拟器 " + index + "  ·  北京时间，每日 04:00 换游戏日\r\n\r\n" +
+                        (parsed.report ?? "").Replace("\n", "\r\n");
+                }
+                RefreshHomeView();
             }
             catch (Exception ex)
             {
                 if (closing || IsDisposed) return;
-                historyLink.Text = "近七天记录  ·  暂时无法读取";
-                historyReport = ex.Message;
+                Append("刷新状态失败：" + ex.Message);
             }
             finally { readingHistory = false; }
             if (historyWindow != null && historyText.Text != historyReport) historyText.Text = historyReport;
@@ -544,13 +1293,12 @@ namespace MaaAutomatesDailies
             advanced = show;
             advancedToggle.Text = show ? "收起高级设置" : "高级设置与日志";
             details.Visible = show;
-            schedule.Visible = show || File.Exists(ConfigPath);
             if (WindowState != FormWindowState.Normal) return;
             var area = Screen.FromControl(this).WorkingArea;
             float scale;
             using (var graphics = CreateGraphics()) scale = graphics.DpiY / 96F;
             int frame = Height - ClientSize.Height;
-            Height = Math.Min(area.Height, (int)Math.Ceiling((show ? 565 : 272) * scale) + frame);
+            Height = Math.Min(area.Height, (int)Math.Ceiling((show ? 635 : 340) * scale) + frame);
             if (Bottom > area.Bottom) Top = Math.Max(area.Top, area.Bottom - Height);
         }
 
@@ -561,11 +1309,21 @@ namespace MaaAutomatesDailies
                 Font = new Font(Font.FontFamily, size, bold ? FontStyle.Bold : FontStyle.Regular) };
         }
 
-        private Button ActionButton(string text, string active, Func<Task<string>> action)
+        private Button PrimaryButton(string text, string active, Func<Task<string>> action)
+        {
+            var button = ActionButton(text, active, action, true);
+            button.FlatStyle = FlatStyle.Flat;
+            button.BackColor = accent;
+            button.ForeColor = Color.White;
+            button.FlatAppearance.BorderColor = accent;
+            return button;
+        }
+
+        private Button ActionButton(string text, string active, Func<Task<string>> action, bool showProgressView)
         {
             var button = new Button { Text = text, Dock = DockStyle.Fill, Height = 32,
                 Margin = new Padding(2, 3, 3, 4), UseVisualStyleBackColor = true };
-            button.Click += async delegate { await Execute(active, action); };
+            button.Click += async delegate { await Execute(active, action, showProgressView); };
             controlsDuringIdle.Add(button);
             return button;
         }
@@ -584,8 +1342,8 @@ namespace MaaAutomatesDailies
                 if (path == null) return "已取消选择";
                 input.Text = path;
                 return await Detect(true);
-            }), 2, row);
-            grid.Controls.Add(ActionButton(title, title, download), 3, row);
+            }, false), 2, row);
+            grid.Controls.Add(ActionButton(title, title, download, true), 3, row);
         }
 
         private string PickFolder(string title, string current)
@@ -647,7 +1405,7 @@ namespace MaaAutomatesDailies
         {
             using (var dialog = new Form())
             {
-                dialog.Text = "选择 MuMu 实例";
+                dialog.Text = "选择模拟器";
                 dialog.Font = Font;
                 dialog.StartPosition = FormStartPosition.CenterParent;
                 dialog.FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -660,9 +1418,9 @@ namespace MaaAutomatesDailies
                 layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
                 layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
                 layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 39));
-                var prompt = chosenInstance.HasValue ? "上次选的实例未匹配，请选择本次要托管的账号所在实例。" : "请选择游戏账号所在的实例。以后会自动使用这个选择。";
+                var prompt = chosenInstance.HasValue ? "上次选的模拟器未找到，请选择本次要托管的游戏所在模拟器。" : "请选择游戏账号所在的模拟器，以后会自动使用这个选择。";
                 layout.Controls.Add(Caption(prompt, 9, false), 0, 0);
-                var choices = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "目标 MuMu 实例" };
+                var choices = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "目标模拟器" };
                 choices.Items.AddRange(devices.Items.Cast<Device>().ToArray());
                 layout.Controls.Add(choices, 0, 1);
                 var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
@@ -728,7 +1486,7 @@ namespace MaaAutomatesDailies
                 instance = CurrentIndex(),
                 daily_time = SelectedDailyTime()
             };
-            if (!cfg.instance.HasValue) throw new InvalidDataException("请选择 MuMu 实例，或填写非负整数索引。");
+            if (!cfg.instance.HasValue) throw new InvalidDataException("请选择模拟器。");
             string temp = Path.Combine(AppFolder, ".config-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
@@ -736,7 +1494,6 @@ namespace MaaAutomatesDailies
                 if (File.Exists(ConfigPath)) File.Replace(temp, ConfigPath, null);
                 else File.Move(temp, ConfigPath);
                 RememberInstance(cfg.instance);
-                schedule.Visible = true;
                 if (updateTimer != null) savedSettings = SettingsValues();
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
@@ -755,19 +1512,20 @@ namespace MaaAutomatesDailies
             Device[] found = reply.instances ?? new Device[0];
             FillInstances(found);
             if (String.IsNullOrWhiteSpace(maa.Text) || String.IsNullOrWhiteSpace(mumu.Text))
-                return "检测完成，请浏览或下载缺少的软件";
-            return found.Length == 0 ? "未查到实例，可输入 MuMu 的实例索引" : "检测到 " + found.Length + " 个 MuMu 实例";
+                return "检测完成，部分组件尚未安装。";
+            return found.Length == 0 ? "未查到模拟器。" : "检测到 " + found.Length + " 个模拟器。";
         }
 
         private async Task<string> DownloadMaa()
         {
             string dest = PickFolder("选择一个新的或空的 MAA 安装目录", "");
             if (dest == null) return "已取消下载";
+            SetProgress("maa", "正在下载 MAA…");
             var reply = await Setup("download-maa", "--dest", dest);
             if (closing) throw new OperationCanceledException();
             if (!Directory.Exists(reply.maa_dir)) throw new InvalidDataException("下载未返回有效的 MAA 目录。");
             maa.Text = reply.maa_dir;
-            return "MAA 下载完成，可保存配置";
+            return "MAA 下载完成。";
         }
 
         private static string FileDigest(string path)
@@ -780,17 +1538,18 @@ namespace MaaAutomatesDailies
 
         private async Task<string> InstallMumu(bool confirm)
         {
+            SetProgress("mumu", "正在下载模拟器安装包…");
             if (!File.Exists(verifiedInstaller) || await Task.Run(() => FileDigest(verifiedInstaller)) != installerDigest)
             {
                 var reply = await Setup("download-mumu");
-                if (!File.Exists(reply.installer)) throw new FileNotFoundException("未找到下载的 MuMu 安装器。");
+                if (!File.Exists(reply.installer)) throw new FileNotFoundException("未找到下载的模拟器安装程序。");
                 verifiedInstaller = reply.installer;
                 installerDigest = await Task.Run(() => FileDigest(verifiedInstaller));
             }
             if (closing) throw new OperationCanceledException();
-            if (confirm && MessageBox.Show(this, "MuMu 官方安装器已下载。\n\n" + verifiedInstaller + "\n\n现在启动安装向导？", "安装 MuMu",
+            if (confirm && MessageBox.Show(this, "模拟器官方安装程序已下载完成，现在启动安装向导吗？", "安装模拟器",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-                return "MuMu 安装器已保存到 " + verifiedInstaller;
+                return "已取消安装模拟器。";
             if (closing) throw new OperationCanceledException();
             await Task.Run(delegate
             {
@@ -798,13 +1557,13 @@ namespace MaaAutomatesDailies
                 using (Process.Start(new ProcessStartInfo(verifiedInstaller) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(verifiedInstaller) })) { }
             });
             waitingForMumu = true;
-            return "已打开 MuMu 安装向导。可点击“一键托管”，安装完成后会自动继续。";
+            return "已打开模拟器安装向导。";
         }
 
-        private void Step(string text)
+        private void Step(string stepKey, string text)
         {
             if (closing) throw new OperationCanceledException();
-            status.Text = text;
+            SetProgress(stepKey, text);
             Append(text);
         }
 
@@ -812,13 +1571,14 @@ namespace MaaAutomatesDailies
         {
             if (!CurrentIndex().HasValue && (chosenInstance.HasValue || !String.IsNullOrWhiteSpace(devices.Text)))
             {
-                SetAdvanced(true);
-                return "请先在“MuMu 实例”中选择目标实例，或输入它的数字索引。";
+                lastErrorStage = "Config";
+                throw new InvalidDataException("请先在高级设置中选择目标模拟器。");
             }
+            SetProgress("maa", "正在检测已安装的组件…");
             if (!waitingForMumu) await Detect(detectionStarted);
             if (String.IsNullOrWhiteSpace(maa.Text))
             {
-                Step("正在准备 MAA，缺少时会从官方发行版下载。");
+                Step("maa", "正在准备 MAA…");
                 var reply = await Setup("ensure-maa");
                 if (closing) throw new OperationCanceledException();
                 if (!Directory.Exists(reply.maa_dir)) throw new DirectoryNotFoundException("未能准备 MAA 安装目录。");
@@ -828,10 +1588,10 @@ namespace MaaAutomatesDailies
             {
                 if (!waitingForMumu)
                 {
-                    Step("正在打开 MuMu 官方安装向导。");
+                    Step("mumu", "正在准备模拟器安装向导…");
                     await InstallMumu(false);
                 }
-                Step("请在 MuMu 向导中完成安装并保持本窗口打开，安装就绪后会自动继续托管。");
+                Step("mumu", "请在弹出的向导中完成模拟器安装，安装后会自动继续…");
                 string preferred = String.IsNullOrWhiteSpace(mumu.Text) ? chosenInstall : mumu.Text.Trim();
                 try
                 {
@@ -839,7 +1599,7 @@ namespace MaaAutomatesDailies
                     var reply = await Setup(args);
                     if (closing) throw new OperationCanceledException();
                     if (!Directory.Exists(reply.mumu_dir) || reply.instances == null)
-                        throw new InvalidDataException("未能读取 MuMu 安装目录或实例列表。");
+                        throw new InvalidDataException("未能读取模拟器安装目录。");
                     mumu.Text = reply.mumu_dir;
                     FillInstances(reply.instances);
                     waitingForMumu = false;
@@ -848,14 +1608,13 @@ namespace MaaAutomatesDailies
                 {
                     if (closing) throw;
                     Append(ex.Message);
-                    SetAdvanced(true);
-                    status.ForeColor = Color.Firebrick;
-                    return "MuMu 尚未就绪。安装后可点“一键托管”重试，也可在高级设置中重新打开安装器。";
+                    lastErrorStage = "MumuInstall";
+                    throw;
                 }
             }
             if (devices.Items.Count == 0 && !chosenInstance.HasValue)
             {
-                Step("MuMu 尚无实例，正在准备首个安卓实例。");
+                Step("mumu", "正在创建模拟器…");
                 var reply = await Setup("ensure-instance", "--mumu", mumu.Text);
                 if (closing) throw new OperationCanceledException();
                 FillInstances(reply.instances ?? new Device[0]);
@@ -864,52 +1623,56 @@ namespace MaaAutomatesDailies
             {
                 if (devices.Items.Count == 0)
                 {
-                    SetAdvanced(true);
-                    return chosenInstance.HasValue ? "原选实例未找到。请在 MuMu 中恢复或创建目标实例，再点“一键托管”。" :
-                        "未检测到安卓实例。请在 MuMu 中创建实例，再点“一键托管”。";
+                    lastErrorStage = "Emulator";
+                    throw new InvalidDataException("未检测到模拟器。");
                 }
-                if (!ChooseManagedInstance()) return "已取消选择实例，本次未启用托管。";
+                if (!ChooseManagedInstance()) return "已取消选择模拟器。";
             }
 
-            Step("正在设置每日 " + SelectedDailyTime() + " 的计划任务。");
-            string plan = await Schedule();
-            Step(plan + " 正在执行本次日常。");
+            Step("mumu", "正在设置每日 " + SelectedDailyTime() + " 自动运行…");
+            await Schedule();
+            return await ExecuteDailyLoop();
+        }
+
+        private async Task<string> RunDailyNow()
+        {
+            SaveConfig();
+            return await ExecuteDailyLoop();
+        }
+
+        private async Task<string> ExecuteDailyLoop()
+        {
+            Step("maa", "正在检查 MAA 更新…");
             bool retriedLogin = false;
             while (true)
             {
                 try
                 {
                     await DailyCommand(false);
-                    return "本次日常已完成。以后每天 " + SelectedDailyTime() + " 自动运行。";
+                    sessionFailureStage = null;
+                    sessionFailureKind = null;
+                    return "今天的日常已完成。";
                 }
                 catch (CommandFailed ex)
                 {
                     if (closing) throw;
-                    if (ex.ExitCode == 2) return "每日计划已生效，已有日常正在运行。";
+                    if (ex.ExitCode == 2) return "已有日常正在运行。";
                     if (ex.ExitCode == 3)
                     {
-                        if (installed)
-                            return "每日计划已生效。点击 Windows 登录通知，在 MuMu 中登录并进入游戏首页后会自动继续。也可从高级设置运行日常。";
-                        if (!retriedLogin && MessageBox.Show(this, "每日计划已生效。请在 MuMu 中按游戏提示完成登录或账号验证，进入游戏首页后点“确定”继续本次日常。点“取消”可稍后从启动器运行日常。",
-                            "等待游戏登录或验证", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
+                        if (!installed && !retriedLogin && MessageBox.Show(this,
+                            "请在模拟器中完成游戏登录或验证，进入游戏首页后点「确定」继续本次日常。",
+                            "等待游戏登录", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
                         {
                             retriedLogin = true;
-                            Step("正在继续本次日常。");
+                            Step("login", "正在继续本次日常…");
                             continue;
                         }
-                        SetAdvanced(true);
-                        return "每日计划已生效。进入游戏首页后，点击“运行日常”即可继续。";
+                        lastErrorStage = "Login";
+                        lastErrorKind = "login";
+                        throw;
                     }
-                    Append(ex.Message);
+                    throw;
                 }
-                catch (Exception ex)
-                {
-                    if (closing) throw;
-                    Append(ex.Message);
-                }
-                status.ForeColor = Color.Firebrick;
-                SetAdvanced(true);
-                return "每日计划已生效，本次日常未完成。查看日志处理后，点击“运行日常”重试。";
             }
         }
 
@@ -917,7 +1680,7 @@ namespace MaaAutomatesDailies
         {
             SaveConfig();
             await DailyCommand(check);
-            return check ? "配置与版本检查已完成" : "日常执行结束，请查看运行结果";
+            return check ? "配置与版本检查已完成。" : "日常执行结束。";
         }
 
         private Task<string> DailyCommand(bool check)
@@ -939,7 +1702,7 @@ namespace MaaAutomatesDailies
                 "& (Join-Path (Get-Location) 'register-task.ps1') -PythonPath $env:MAA_LAUNCHER_PYTHON -DailyTime $env:MAA_LAUNCHER_DAILY_TIME";
             await Command(ps, new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                 "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) }, false, time);
-            return "定时任务已设为每日 " + time + "（Windows 本地时间）。";
+            return "定时任务已设为每日 " + time + "。";
         }
 
         private string[] PythonArgs(string module, params string[] args)
@@ -1018,11 +1781,29 @@ namespace MaaAutomatesDailies
                 var errorEnded = new TaskCompletionSource<bool>();
                 process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
                     if (e.Data == null) outputEnded.TrySetResult(true);
-                    else if (e.Data.Length != 0) { last = e.Data; if (!jsonResult) PostLine(last); }
+                    else if (e.Data.Length != 0)
+                    {
+                        if (e.Data.StartsWith("@@MAD ", StringComparison.Ordinal))
+                        {
+                            PostProgress(e.Data.Substring(6));
+                            return;
+                        }
+                        last = e.Data;
+                        if (!jsonResult) PostLine(last);
+                    }
                 };
                 process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) {
                     if (e.Data == null) errorEnded.TrySetResult(true);
-                    else if (e.Data.Length != 0) { error = e.Data; PostLine(error); }
+                    else if (e.Data.Length != 0)
+                    {
+                        if (e.Data.StartsWith("@@MAD ", StringComparison.Ordinal))
+                        {
+                            PostProgress(e.Data.Substring(6));
+                            return;
+                        }
+                        error = e.Data;
+                        PostLine(error);
+                    }
                 };
                 process.Start();
                 using (var input = process.StandardInput)
@@ -1058,38 +1839,49 @@ namespace MaaAutomatesDailies
             }
         }
 
-        private async Task<bool> Execute(string active, Func<Task<string>> action)
+        private async Task<bool> Execute(string active, Func<Task<string>> action, bool showProgressView)
         {
             if (busy || closing) return false;
             busy = true;
+            lastErrorStage = null;
+            lastErrorKind = null;
+            failureNoticeLabel.Text = "";
+            managedNoticeLabel.Text = "";
             foreach (var control in controlsDuringIdle) control.Enabled = false;
-            status.ForeColor = accent;
-            status.Text = active + "…";
+            if (showProgressView)
+            {
+                SetProgress("maa", active + "…");
+                RefreshHomeView();
+            }
             Append(active);
             bool ok = false;
             try
             {
                 string result = await action();
                 if (closing) return false;
-                status.Text = result;
-                Append(status.Text);
+                sessionFailureStage = null;
+                sessionFailureKind = null;
+                Append(result);
                 ok = true;
             }
             catch (Exception ex)
             {
                 if (closing) return false;
-                status.Text = "操作失败";
-                status.ForeColor = Color.Firebrick;
                 Append(ex.Message);
-                SetAdvanced(true);
+                sessionFailureStage = ClassifyFailure(ex);
+                sessionFailureKind = String.IsNullOrEmpty(lastErrorKind) ? "failure" : lastErrorKind;
             }
             finally
             {
                 busy = false;
                 lastInputUtc = DateTime.UtcNow;
                 if (!closing)
+                {
                     foreach (var control in controlsDuringIdle) control.Enabled = true;
+                    RefreshHomeView();
+                }
             }
+            if (!closing) await RefreshHistory();
             return ok;
         }
 
@@ -1118,11 +1910,46 @@ namespace MaaAutomatesDailies
             catch (Exception ex) { Append(ex.Message); }
         }
 
+        private bool ConfirmCloseWhileBusy()
+        {
+            using (var dialog = new Form())
+            {
+                dialog.Text = "确认关闭";
+                dialog.Font = Font;
+                dialog.StartPosition = FormStartPosition.CenterParent;
+                dialog.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dialog.MaximizeBox = dialog.MinimizeBox = false;
+                dialog.ShowInTaskbar = false;
+                dialog.ClientSize = new Size(370, 128);
+
+                var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 2 };
+                layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+
+                layout.Controls.Add(Caption("日常还在进行中，关闭会中断本次运行。", 9.5F, false), 0, 0);
+
+                var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+                var abortBtn = new Button { Text = "中断并关闭", Width = 104, Height = 30, DialogResult = DialogResult.Yes, UseVisualStyleBackColor = true };
+                var keepBtn = new Button {
+                    Text = "继续运行", Width = 96, Height = 30, DialogResult = DialogResult.Cancel,
+                    FlatStyle = FlatStyle.Flat, BackColor = accent, ForeColor = Color.White
+                };
+                keepBtn.FlatAppearance.BorderColor = accent;
+                buttons.Controls.Add(abortBtn);
+                buttons.Controls.Add(keepBtn);
+                layout.Controls.Add(buttons, 0, 1);
+
+                dialog.Controls.Add(layout);
+                dialog.AcceptButton = keepBtn;
+                dialog.CancelButton = keepBtn;
+                return dialog.ShowDialog(this) == DialogResult.Yes;
+            }
+        }
+
         private void OnClosing(object sender, FormClosingEventArgs e)
         {
-            if (busy && !closing && e.CloseReason == CloseReason.UserClosing &&
-                MessageBox.Show(this, "停止本窗口启动的操作并退出？", "MaaAutomatesDailies",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            if (busy && !closing && e.CloseReason == CloseReason.UserClosing && !ConfirmCloseWhileBusy())
             {
                 e.Cancel = true;
                 return;

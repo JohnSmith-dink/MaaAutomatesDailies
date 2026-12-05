@@ -8,9 +8,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
+
+from mad_progress import emit_progress, heartbeat
 
 
 PACKAGE = "com.hypergryph.arknights"
@@ -115,24 +118,35 @@ def download_apk(destination):
         length = int(response.headers.get("Content-Length") or 0)
         if length and shutil.disk_usage(destination.parent).free < length:
             raise RuntimeError(f"Not enough space for the game APK ({length:,} bytes).")
+        total_mb = round(length / 1024**2) if length > 0 else None
         LOG.info("正在从鹰角官网下载明日方舟官服 APK%s。", f"（{length / 1024**2:.0f} MiB）" if length else "")
+        emit_progress("game", "正在下载游戏", done=0, total=total_mb, unit="MB", persist=True)
         with destination.open("wb") as out:
             prefix = response.read(4)
             if prefix != b"PK\x03\x04":
                 raise RuntimeError("The official game download did not return an APK.")
             out.write(prefix)
             next_report = 128 * 1024**2
+            last_gui = time.monotonic()
             while chunk := response.read(1024 * 1024):
                 out.write(chunk)
+                now = time.monotonic()
+                if now - last_gui >= 2:
+                    emit_progress("game", "正在下载游戏", done=out.tell() // 1024**2, total=total_mb,
+                                  unit="MB", persist=True)
+                    last_gui = now
                 if out.tell() >= next_report:
                     LOG.info("APK 已下载 %d MiB。", out.tell() // 1024**2)
                     next_report += 128 * 1024**2
         if length and destination.stat().st_size != length:
             raise RuntimeError("Game APK download was incomplete.")
+        emit_progress("game", "正在下载游戏", done=destination.stat().st_size // 1024**2,
+                      total=total_mb, unit="MB", persist=True)
 
 
 def ensure_game(adb, serial, *, check_only=False, work_dir=None):
     """Return the client status. The subsequent MAA StartUp task handles resource downloads."""
+    emit_progress("game", "正在检查游戏版本", persist=True)
     installed = installed_version(adb, serial)
     latest, resources = latest_version()
     result = {"installed": installed, "latest": latest, "resource_version": resources}
@@ -150,9 +164,10 @@ def ensure_game(adb, serial, *, check_only=False, work_dir=None):
         download_apk(apk)
         LOG.info("正在把官服客户端安装到所选 MuMu 实例。")
         # Android enforces the package name and, on upgrades, signature continuity.
-        output = adb_command(
-            adb, serial, "install", "--no-incremental", "-r", "--pkg", PACKAGE, str(apk), timeout=1200
-        )
+        with heartbeat("game", "正在安装游戏到模拟器", persist=True):
+            output = adb_command(
+                adb, serial, "install", "--no-incremental", "-r", "--pkg", PACKAGE, str(apk), timeout=1200
+            )
         if "Success" not in output.splitlines():
             raise RuntimeError(f"Android did not confirm the update: {output.strip()[-1000:]}")
     verified = installed_version(adb, serial)

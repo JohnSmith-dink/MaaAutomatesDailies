@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+$')]
-    [string] $Version = 'v0.9.0'
+    [string] $Version = 'v0.10.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,6 +32,7 @@ $publicFiles = @(
     'run_daily.py', 'maa_run.py', 'maa_update.py', 'maa_config.py', 'game_update.py',
     'setup_tools.py', 'launcher_update.py', 'launcher-update.ps1', 'register-task.ps1',
     'daily_notifications.py', 'notify-daily.ps1', 'login_ticket.py', 'home_screen.py', 'run_history.py',
+    'mad_progress.py', 'diagnostics.py', 'messages.json',
     'daily_tasks.json', 'config.example.json'
 )
 

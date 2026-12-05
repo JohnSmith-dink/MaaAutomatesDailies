@@ -46,6 +46,7 @@ from daily_notifications import DailyAttempt, clear_resolved, notification_folde
 from login_ticket import issue_ticket, valid_ticket
 from maa_config import STATE_DIR, Settings, load_config
 from maa_run import DeviceConnectionError, needs_official_login
+from mad_progress import PREFIX as MAD_PREFIX, clear_active_run, emit_error, emit_progress, gui_enabled
 from run_history import STAGES, problem, record
 from maa_update import core_version, ensure_idle
 
@@ -145,7 +146,12 @@ def start_emulator(settings=None, *, restart=False):
     adb = settings.mumu_dir / "adb.exe"
     deadline = time.monotonic() + 300
     last_error = "waiting for Android"
+    last_beat = time.monotonic()
+    emit_progress("mumu", "正在启动模拟器", state_dir=STATE, persist=True)
     while time.monotonic() < deadline:
+        if time.monotonic() - last_beat >= 5:
+            emit_progress("mumu", "正在等待模拟器启动完成", state_dir=STATE, persist=True)
+            last_beat = time.monotonic()
         try:
             device = info()
         except CommandError as exc:
@@ -190,6 +196,10 @@ def run_module(script, arguments, attempt=None):
         active_task = None
         for line in runner.stdout:
             message = line.rstrip()
+            if message.startswith(MAD_PREFIX):
+                if gui_enabled() and sys.stderr is not None:
+                    print(message, file=sys.stderr, flush=True)
+                continue
             LOG.info("%s", message)
             if attempt is not None and (message.startswith("MAA daily failed:") or "rate limit exceeded" in message.lower()):
                 attempt.diagnostic = message
@@ -229,11 +239,16 @@ def bring_game_to_front(adb, serial):
 
 
 def open_game(adb, serial):
+    emit_progress("login", "正在打开明日方舟", state_dir=STATE, persist=True)
     bring_game_to_front(adb, serial)
     # MaaCore checks the screen shape during connect(). Account verification can
     # be portrait, so only the daily runner requires landscape before proceeding.
     deadline = time.monotonic() + 90
+    last_beat = time.monotonic()
     while time.monotonic() < deadline:
+        if time.monotonic() - last_beat >= 5:
+            emit_progress("login", "正在等待游戏进入横屏画面", state_dir=STATE, persist=True)
+            last_beat = time.monotonic()
         display = adb_command(adb, serial, "shell", "dumpsys", "window", "displays")
         match = re.search(r"\bcur=(\d+)x(\d+)", display)
         if match:
@@ -306,9 +321,35 @@ def shutdown_emulator(settings=None):
     return "closed"
 
 
+def record_failure(state, attempt, kind):
+    if not attempt.instance.isdecimal():
+        return
+    folder = state / "runs" / ("mumu-" + attempt.instance) / attempt.day
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        write_json(folder / "last_failure.json", {
+            "stage": "Login" if kind == "login" else attempt.stage,
+            "kind": kind,
+            "updated_at": datetime.now(CST).isoformat(timespec="seconds"),
+        })
+    except OSError as exc:
+        LOG.warning("Could not save failure state: %s", exc)
+
+
+def clear_failure(state, attempt):
+    if not attempt.instance.isdecimal():
+        return
+    path = state / "runs" / ("mumu-" + attempt.instance) / attempt.day / "last_failure.json"
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def finish_shutdown(marker, result, settings):
     if result.get("shutdown_finished_at"):
         return
+    emit_progress("daily", "正在关闭模拟器", state_dir=STATE, persist=True)
     # The worker hosting MaaCore has already exited when run_module returns.
     result["mumu_launcher"] = shutdown_emulator(settings)
     result["shutdown_finished_at"] = datetime.now(CST).isoformat()
@@ -328,10 +369,12 @@ def run(check, attempt=None, *, profile_digest=None):
     marker = folder / "success.json"
     if marker.exists() and not check:
         LOG.info("The routine already completed for game day %s.", day)
+        clear_failure(STATE, attempt)
         attempt.stage = "Shutdown"
         finish_shutdown(marker, json.loads(marker.read_text(encoding="utf-8")), settings)
         return
     attempt.stage = "Maa"
+    emit_progress("maa", "正在检查 MAA 更新", state_dir=STATE, persist=not check)
     LOG.info("Checking the official MAA stable release and resources.")
     if not check:
         record(STATE, attempt, "开始日常，检查版本")
@@ -339,6 +382,7 @@ def run(check, attempt=None, *, profile_digest=None):
     if not check:
         ensure_idle()
     attempt.stage = "Emulator"
+    emit_progress("mumu", "正在启动模拟器", state_dir=STATE, persist=not check)
     recovered = False
     try:
         adb, serial = start_emulator(settings)
@@ -347,8 +391,10 @@ def run(check, attempt=None, *, profile_digest=None):
             raise
         recovered = True
         record(STATE, attempt, "MuMu 启动超时，正在重启此实例")
+        emit_progress("mumu", "模拟器启动超时，正在重启", state_dir=STATE, persist=True)
         adb, serial = start_emulator(settings, restart=True)
     attempt.stage = "Game"
+    emit_progress("game", "正在检查游戏版本", state_dir=STATE, persist=not check)
     LOG.info("Checking the Hypergryph Android client.")
     game = ensure_game(adb, serial, check_only=check, work_dir=STATE / "downloads")
     LOG.info("Arknights client: %s", json.dumps(game, ensure_ascii=False))
@@ -382,6 +428,7 @@ def run(check, attempt=None, *, profile_digest=None):
             raise InactiveLoginReminder("The game day ended before the daily queue resumed.")
         args += ["--expected-profile-sha256", profile_digest]
     attempt.stage = "Tasks"
+    emit_progress("daily", "正在执行日常任务", state_dir=STATE, persist=not check)
     try:
         run_module("maa_run.py", args + (["--check"] if check else []), attempt)
     except DeviceConnectionError:
@@ -389,6 +436,7 @@ def run(check, attempt=None, *, profile_digest=None):
             raise
         LOG.warning("MuMu connection recovery: restarting instance %s and resuming with ADB touch.", settings.instance)
         record(STATE, attempt, problem(attempt.stage, attempt.diagnostic) + "；正在重启此实例并续跑")
+        emit_progress("mumu", "连接中断，正在重启模拟器并续跑", state_dir=STATE, persist=True)
         attempt.diagnostic = ""
         attempt.stage = "Emulator"
         new_adb, new_serial = start_emulator(settings, restart=True)
@@ -398,6 +446,7 @@ def run(check, attempt=None, *, profile_digest=None):
         if day != game_day():
             raise RuntimeError("游戏日已切换，结束上一日的恢复。")
         attempt.stage = "Tasks"
+        emit_progress("daily", "正在继续执行日常任务", state_dir=STATE, persist=True)
         try:
             run_module("maa_run.py", args + ["--touch-mode", "adb"], attempt)
         except DeviceConnectionError:
@@ -413,6 +462,7 @@ def run(check, attempt=None, *, profile_digest=None):
                   "maa": str(settings.maa_dir), "maa_version": core_version(settings.maa_dir),
                   "completed": progress["completed"], "game": game}
         write_json(marker, result)
+        clear_failure(STATE, attempt)
         attempt.stage = "Shutdown"
         finish_shutdown(marker, result, settings)
         LOG.info("Daily routine completed for %s.", day)
@@ -554,10 +604,13 @@ def main(*, installed=False):
                     if args.resume_login and reminder_settings(*args.resume_login) != attempt.settings:
                         raise InactiveLoginReminder("The original login request expired.") from exc
                     LOG.info("%s", exc)
+                    emit_error("Login", kind="login")
                 else:
                     LOG.exception("Daily run failed during %s.", attempt.stage)
+                    emit_error(attempt.stage, kind="failure")
                 if not args.check:
                     record(STATE, attempt, "等待登录" if login else problem(attempt.stage, attempt.diagnostic + " " + str(exc)))
+                    record_failure(STATE, attempt, "login" if login else "failure")
                     ticket = None
                     if installed and login and attempt.settings is not None:
                         try:
@@ -566,7 +619,10 @@ def main(*, installed=False):
                             LOG.warning("Could not prepare login recovery: %s", issue_error)
                     notify_once(STATE, attempt, "Login" if login else "Failure", ticket)
                 return 3 if login else 1
+            finally:
+                clear_active_run(state_dir=STATE)
             if not args.check:
+                clear_failure(STATE, attempt)
                 clear_resolved(STATE, attempt)
                 if attempt.instance != "unconfigured":
                     clear_resolved(STATE, DailyAttempt(attempt.day))

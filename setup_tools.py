@@ -22,6 +22,7 @@ import winreg
 
 from maa_config import CONFIG_FILE, STATE_DIR
 from maa_update import acquire_update_lock, core_version, extract, release_info, release_zip
+from mad_progress import emit_progress, heartbeat
 
 
 # mumu.163.com/download/ → ADL channel gw_win → Windows, mainland China.
@@ -304,12 +305,17 @@ def wait_mumu(mumu=None, timeout=MUMU_WAIT_SECONDS):
     # A shortcut on a disconnected drive or Windows filesystem query can block
     # outside Python's subprocess timeout. Keep the CLI deadline independent.
     progress("正在等待 MuMu 安装并读取安卓实例…")
+    emit_progress("mumu", "正在等待模拟器安装完成")
     threading.Thread(target=probe, daemon=True).start()
     last_error = ""
+    last_beat = time.monotonic()
     while (remaining := deadline - time.monotonic()) > 0:
         try:
             status = updates.get(timeout=min(1, remaining))
         except Empty:
+            if time.monotonic() - last_beat >= 5:
+                emit_progress("mumu", "正在等待模拟器安装完成")
+                last_beat = time.monotonic()
             continue
         if status is None:
             break
@@ -318,6 +324,9 @@ def wait_mumu(mumu=None, timeout=MUMU_WAIT_SECONDS):
         if isinstance(status, dict):
             return status
         last_error = status
+        if time.monotonic() - last_beat >= 5:
+            emit_progress("mumu", "正在等待模拟器安装完成")
+            last_beat = time.monotonic()
     detail = f" 最近一次查询：{last_error}" if last_error else ""
     raise TimeoutError("等待 MuMu 安装就绪超时。请检查官方安装窗口，完成安装后再次点击一键托管。" + detail)
 
@@ -383,18 +392,19 @@ def ensure_instance(mumu):
         pending.touch()
         progress("MuMu 尚无安卓实例，正在创建一台…")
         try:
-            try:
-                created = mumu_setup_command(directory, "create", "-v", "0", "-n", "1", timeout=300)
-            except OSError as exc:
-                # CreateProcess failed: the tool could not have sent a create request.
-                if isinstance(exc, (FileNotFoundError, PermissionError)) or getattr(exc, "winerror", 0) in (193, 216, 740):
-                    pending.unlink(missing_ok=True)
-                raise
-            deadline = time.monotonic() + 60
-            while not (instances := list_instances(directory)):
-                if time.monotonic() >= deadline:
-                    raise TimeoutError("未能及时读到新建实例。")
-                time.sleep(2)
+            with heartbeat("mumu", "正在创建模拟器"):
+                try:
+                    created = mumu_setup_command(directory, "create", "-v", "0", "-n", "1", timeout=300)
+                except OSError as exc:
+                    # CreateProcess failed: the tool could not have sent a create request.
+                    if isinstance(exc, (FileNotFoundError, PermissionError)) or getattr(exc, "winerror", 0) in (193, 216, 740):
+                        pending.unlink(missing_ok=True)
+                    raise
+                deadline = time.monotonic() + 60
+                while not (instances := list_instances(directory)):
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("未能及时读到新建实例。")
+                    time.sleep(2)
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
             if pending.exists():
                 pending.touch()
@@ -455,15 +465,17 @@ def install_maa_archive(dest):
     check_destination(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     progress("正在查询 MAA 官方稳定版…")
+    emit_progress("maa", "正在查询 MAA 最新版本")
     tag, asset = release_info()
     progress(f"正在准备并校验 {tag} 安装包（{asset['size'] // (1024 * 1024)} MiB）…")
     archive = release_zip(asset)
     with tempfile.TemporaryDirectory(prefix=".maa-setup-", dir=dest.parent) as workspace:
         staged = Path(workspace) / "MAA"
         progress("正在解压并验证 MaaCore 和 Python 接口…")
-        extract(archive, staged)
-        if not install_folder(staged, "maa") or core_version(staged) != tag:
-            raise RuntimeError("MAA 安装包未通过目录结构或 MaaCore 版本验证。")
+        with heartbeat("maa", "正在解压并准备 MAA"):
+            extract(archive, staged)
+            if not install_folder(staged, "maa") or core_version(staged) != tag:
+                raise RuntimeError("MAA 安装包未通过目录结构或 MaaCore 版本验证。")
         was_empty = check_destination(dest)
         if was_empty:
             dest.rmdir()  # Only succeeds if still empty.
@@ -505,6 +517,7 @@ def download_mumu(cache=None):
     cache = Path(cache or STATE_DIR / "downloads" / "mumu")
     cache.mkdir(parents=True, exist_ok=True)
     progress("正在下载网易 MuMu 简体中文 Windows 安装器…")
+    emit_progress("mumu", "正在下载模拟器安装包", done=0, unit="MB")
     request = Request(MUMU_DOWNLOAD, headers={"User-Agent": "MaaAutomatesDailies/1 (Windows x64)"})
     opener = build_opener(NeteaseRedirects())
     with tempfile.TemporaryDirectory(prefix=".mumu-setup-", dir=cache) as temp:
@@ -513,21 +526,32 @@ def download_mumu(cache=None):
         with opener.open(request, timeout=60) as response, exe.open("wb") as dest:
             check_netease_url(response.geturl())
             size = int(response.headers.get("Content-Length") or 0)
+            total_mb = round(size / (1024 * 1024)) if size > 0 else None
             first = response.read(2)
             if first != b"MZ":
                 raise ValueError("网易返回的文件不是 Windows 安装器。")
             digest.update(first)
             dest.write(first)
+            emit_progress("mumu", "正在下载模拟器安装包", done=0, total=total_mb, unit="MB")
             last_report = time.monotonic()
+            last_gui = last_report
             while chunk := response.read(1024 * 1024):
                 digest.update(chunk)
                 dest.write(chunk)
-                if time.monotonic() - last_report > 3:
-                    progress(f"已下载 {dest.tell() // (1024 * 1024)} MiB…")
-                    last_report = time.monotonic()
+                now = time.monotonic()
+                done_mb = dest.tell() // (1024 * 1024)
+                if now - last_gui >= 2:
+                    emit_progress("mumu", "正在下载模拟器安装包", done=done_mb, total=total_mb, unit="MB")
+                    last_gui = now
+                if now - last_report > 3:
+                    progress(f"已下载 {done_mb} MiB…")
+                    last_report = now
         if size and exe.stat().st_size != size:
             raise RuntimeError("MuMu 安装器下载不完整，请重试。")
+        done_mb = exe.stat().st_size // (1024 * 1024)
+        emit_progress("mumu", "正在下载模拟器安装包", done=done_mb, total=total_mb, unit="MB")
         progress("正在验证 Windows 数字签名和网易发布者…")
+        emit_progress("mumu", "正在校验模拟器安装包")
         verify_mumu_signature(exe)
         final = cache / f"MuMu-Setup-{digest.hexdigest()[:16]}.exe"
         if final.exists():

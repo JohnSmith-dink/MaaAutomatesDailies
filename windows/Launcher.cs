@@ -19,7 +19,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.8.0.0")]
+[assembly: AssemblyVersion("0.9.0.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -215,6 +215,13 @@ namespace MaaAutomatesDailies
         private readonly DateTimePicker dailyTime = new DateTimePicker();
         private readonly TextBox output = new TextBox();
         private readonly Label status = new Label();
+        private readonly LinkLabel historyLink = new LinkLabel { AutoEllipsis = true, Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft, Text = "近七天运行记录" };
+        private Form historyWindow;
+        private readonly TextBox historyText = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
+            ScrollBars = ScrollBars.Vertical, BackColor = Color.White, AccessibleName = "近七天运行记录" };
+        private string historyReport = "";
+        private bool readingHistory;
         private readonly Button managed;
         private readonly Button schedule;
         private readonly LinkLabel advancedToggle = new LinkLabel();
@@ -303,7 +310,14 @@ namespace MaaAutomatesDailies
                 if (advanced && !busy && !detectionStarted)
                     await Execute("正在检测安装和实例", () => Detect(false));
             };
-            rows.Controls.Add(advancedToggle, 0, 5);
+            var links = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, RowCount = 1, ColumnCount = 2 };
+            links.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            links.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            historyLink.LinkColor = accent;
+            historyLink.LinkClicked += delegate { ShowHistory(); };
+            links.Controls.Add(historyLink, 0, 0);
+            links.Controls.Add(advancedToggle, 1, 0);
+            rows.Controls.Add(links, 0, 5);
             details.Dock = DockStyle.Fill;
             details.Margin = Padding.Empty;
             details.ColumnCount = 1;
@@ -369,6 +383,11 @@ namespace MaaAutomatesDailies
             Shown += delegate
             {
                 ReadConfig();
+                var historyTimer = new System.Windows.Forms.Timer { Interval = 15000 };
+                historyTimer.Tick += async delegate { await RefreshHistory(); };
+                FormClosed += delegate { historyTimer.Dispose(); historyText.Dispose(); };
+                historyTimer.Start();
+                BeginInvoke((Action)(async () => await RefreshHistory()));
                 if (File.Exists(ConfigPath))
                     status.Text = "已载入本机配置。改好时间后可点“应用每日计划”。点“一键托管”会立即跑一次日常。";
                 bool reopened = Environment.GetEnvironmentVariable("MAA_LAUNCHER_UPDATED_REOPEN") == "1";
@@ -388,6 +407,62 @@ namespace MaaAutomatesDailies
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
             ResumeLayout(true);
+        }
+
+        private void ShowHistory()
+        {
+            if (historyWindow != null) { historyWindow.Activate(); return; }
+            var view = new Form { Text = "近七天运行记录 · 北京时间", StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(670, 490), MinimumSize = new Size(420, 280), Font = Font };
+            historyText.Text = historyReport;
+            view.Controls.Add(historyText);
+            view.FormClosing += delegate { view.Controls.Remove(historyText); };
+            view.FormClosed += delegate { historyWindow = null; };
+            historyWindow = view;
+            view.Show(this);
+            BeginInvoke((Action)(async () => await RefreshHistory()));
+        }
+
+        private async Task RefreshHistory()
+        {
+            if (closing || readingHistory) return;
+            int? index = CurrentIndex() ?? chosenInstance;
+            if (!index.HasValue)
+            {
+                historyLink.Text = "近七天运行记录";
+                historyReport = "选择 MuMu 实例后即可查看记录。";
+                if (historyWindow != null) historyText.Text = historyReport;
+                return;
+            }
+            readingHistory = true;
+            try
+            {
+                var info = new ProcessStartInfo(Python, "-B -X utf8 " + Quote(Path.Combine(AppFolder, "run_history.py")) +
+                    " " + index.Value.ToString(CultureInfo.InvariantCulture)) { WorkingDirectory = AppFolder,
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+                    StandardOutputEncoding = Encoding.UTF8 };
+                string data = await Task.Run(() => {
+                    using (var p = Process.Start(info)) {
+                        string result = p.StandardOutput.ReadToEnd();
+                        p.WaitForExit();
+                        if (p.ExitCode != 0) throw new IOException("读取运行记录失败");
+                        return result;
+                    }
+                });
+                if (closing || IsDisposed || index != (CurrentIndex() ?? chosenInstance)) return;
+                var report = json.Deserialize<Dictionary<string, string>>(data);
+                historyLink.Text = "近七天记录  ·  " + report["summary"];
+                historyReport = "MuMu 实例 " + index + "  ·  北京时间，每日 04:00 换游戏日\r\n\r\n" +
+                    report["report"].Replace("\n", "\r\n");
+            }
+            catch (Exception ex)
+            {
+                if (closing || IsDisposed) return;
+                historyLink.Text = "近七天记录  ·  暂时无法读取";
+                historyReport = ex.Message;
+            }
+            finally { readingHistory = false; }
+            if (historyWindow != null && historyText.Text != historyReport) historyText.Text = historyReport;
         }
 
         public bool PreFilterMessage(ref Message message)

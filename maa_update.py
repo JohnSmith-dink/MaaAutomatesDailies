@@ -1,7 +1,7 @@
 """Update the Windows MAA installation used for the daily run."""
 
 import argparse
-import base64
+from html.parser import HTMLParser
 import csv
 import hashlib
 import io
@@ -15,6 +15,8 @@ import sys
 import tempfile
 import time
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from maa_config import STATE_DIR, load_config
@@ -31,30 +33,63 @@ def remote(url):
         try:
             with urlopen(Request(url, headers={"User-Agent": "MAA-Daily/1"}), timeout=40) as reply:
                 return reply.read()
+        except HTTPError as exc:
+            if exc.code < 500 or attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
         except OSError:
             if attempt == 2:
                 raise
             time.sleep(2 ** attempt)
 
 
+class AssetDigest(HTMLParser):
+    def __init__(self, name):
+        super().__init__()
+        self.label = "Copy to clipboard digest for " + name
+        self.digest = None
+
+    def handle_starttag(self, tag, attrs):
+        data = dict(attrs)
+        if tag == "clipboard-copy" and data.get("aria-label") == self.label:
+            self.digest = data.get("value")
+
+
 def release_info():
-    release = json.loads(remote(f"{GITHUB}/MaaAssistantArknights/releases/latest"))
+    try:
+        release = json.loads(remote(f"{GITHUB}/MaaAssistantArknights/releases/latest"))
+    except HTTPError as exc:
+        if exc.code not in (403, 429):
+            raise
+        release = json.loads(remote("https://api.maa.plus/MaaAssistantArknights/api/version/stable.json"))["details"]
     tag = release["tag_name"]
     if release["draft"] or release["prerelease"] or not re.fullmatch(VERSION_PATTERN, tag):
         raise ValueError(f"Invalid official stable release: {tag}")
     name = f"MAA-{tag}-win-x64.zip"
-    asset = next(i for i in release["assets"] if i["name"] == name)
+    url = f"https://github.com/MaaAssistantArknights/MaaAssistantArknights/releases/download/{tag}/{name}"
+    asset = next(i for i in release["assets"] if i["name"] == name and i["browser_download_url"] == url)
+    if not asset.get("digest"):
+        parser = AssetDigest(name)
+        parser.feed(remote(f"https://github.com/MaaAssistantArknights/MaaAssistantArknights/releases/expanded_assets/{tag}").decode())
+        asset["digest"] = parser.digest
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or ""):
         raise ValueError(f"Missing GitHub SHA-256 for {name}")
     return tag, asset
 
 
 def official_resources():
-    commit = json.loads(remote(f"{GITHUB}/MaaResource/commits/main"))["sha"]
+    try:
+        commit = json.loads(remote(f"{GITHUB}/MaaResource/commits/main"))["sha"]
+    except HTTPError as exc:
+        if exc.code not in (403, 429):
+            raise
+        feed = ElementTree.fromstring(remote("https://github.com/MaaAssistantArknights/MaaResource/commits/main.atom"))
+        entry = feed.findtext("{*}entry/{*}id") or ""
+        commit = entry.removeprefix("tag:github.com,2008:Grit::Commit/")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Invalid MaaResource revision")
-    url = f"{GITHUB}/MaaResource/contents/resource/version.json?ref={commit}"
-    metadata = json.loads(base64.b64decode(json.loads(remote(url))["content"]))
+    url = f"https://raw.githubusercontent.com/MaaAssistantArknights/MaaResource/{commit}/resource/version.json"
+    metadata = json.loads(remote(url))
     timestamp = metadata["last_updated"]
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}", timestamp):
         raise ValueError(f"Invalid MaaResource timestamp: {timestamp}")

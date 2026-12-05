@@ -45,7 +45,8 @@ from game_update import PACKAGE, ResourceDownloadInProgress, adb_command, ensure
 from daily_notifications import DailyAttempt, clear_resolved, notification_folder, notify_once
 from login_ticket import issue_ticket, valid_ticket
 from maa_config import STATE_DIR, Settings, load_config
-from maa_run import needs_official_login
+from maa_run import DeviceConnectionError, needs_official_login
+from run_history import STAGES, problem, record
 from maa_update import core_version, ensure_idle
 
 
@@ -97,23 +98,33 @@ def single_run():
     return file_lock(STATE / "run.lock")
 
 
+class CommandError(RuntimeError):
+    def __init__(self, name, code, message):
+        super().__init__(f"{name} exited {code}: {message}")
+        self.response = message
+
+
+class DeviceBootTimeout(RuntimeError):
+    pass
+
+
 def output(command, timeout=30):
     result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
                             errors="replace", timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW)
     if result.returncode:
         message = (result.stderr or result.stdout).strip()[-1000:]
-        raise RuntimeError(f"{Path(command[0]).name} exited {result.returncode}: {message}")
+        raise CommandError(Path(command[0]).name, result.returncode, message)
     return result.stdout.strip()
 
 
 def mumu_command(mumu_dir, *arguments):
     response = json.loads(output([mumu_dir / "mumu-cli.exe", *arguments], timeout=90))
     if response.get("errcode") or response.get("error_code"):
-        raise RuntimeError(f"MuMu returned an error: {response}")
+        raise CommandError("mumu-cli.exe", response.get("errcode") or response["error_code"], json.dumps(response))
     return response
 
 
-def start_emulator(settings=None):
+def start_emulator(settings=None, *, restart=False):
     settings = settings or load_config()
     instance = settings.instance
 
@@ -126,14 +137,32 @@ def start_emulator(settings=None):
         return result
 
     device = info()
-    if not device.get("is_process_started"):
+    if restart and device.get("is_process_started"):
+        mumu_command(settings.mumu_dir, "control", "-v", instance, "restart")
+    elif not device.get("is_process_started"):
         LOG.info("Starting MuMu instance %s.", instance)
         mumu_command(settings.mumu_dir, "control", "-v", instance, "launch")
     adb = settings.mumu_dir / "adb.exe"
     deadline = time.monotonic() + 300
     last_error = "waiting for Android"
     while time.monotonic() < deadline:
-        device = info()
+        try:
+            device = info()
+        except CommandError as exc:
+            # The launcher has already confirmed this exact index. While its
+            # RPC service starts it can temporarily lose the registered player.
+            try:
+                error = json.loads(exc.response)
+            except ValueError:
+                raise exc
+            if not isinstance(error, dict) or -200 not in (error.get("errcode"), error.get("error_code")):
+                raise
+            last_error = "MuMu is still registering this instance"
+            time.sleep(3)
+            continue
+        except subprocess.TimeoutExpired:
+            last_error = "MuMu did not respond to the instance query"
+            continue
         if device.get("is_android_started") and device.get("adb_port"):
             host = str(device.get("adb_host_ip", "127.0.0.1"))
             if not ipaddress.ip_address(host).is_loopback:
@@ -147,7 +176,7 @@ def start_emulator(settings=None):
             except (RuntimeError, subprocess.TimeoutExpired) as exc:
                 last_error = str(exc)
         time.sleep(3)
-    raise RuntimeError(f"MuMu did not finish booting within five minutes ({last_error}).")
+    raise DeviceBootTimeout(f"MuMu did not finish booting within five minutes ({last_error}).")
 
 
 def run_module(script, arguments, attempt=None):
@@ -162,12 +191,15 @@ def run_module(script, arguments, attempt=None):
         for line in runner.stdout:
             message = line.rstrip()
             LOG.info("%s", message)
+            if attempt is not None and (message.startswith("MAA daily failed:") or "rate limit exceeded" in message.lower()):
+                attempt.diagnostic = message
             if attempt is not None and script == "maa_run.py":
                 match = re.fullmatch(r"(START|DONE|FAILED) (StartUp|Fight|Recruit|Infrast|Mall|Visit|Award)(?:: .*)?", message)
                 if match:
                     event, task = match.groups()
                     if event == "START":
                         active_task = task
+                        record(STATE, attempt, "开始" + STAGES[task])
                     elif event == "FAILED" and failed_task is None:
                         failed_task = task
                     elif event == "DONE" and task == active_task:
@@ -177,6 +209,8 @@ def run_module(script, arguments, attempt=None):
                 raise LoginRequired("明日方舟需要登录。请在 MuMu 中登录或验证账号，进入游戏首页后继续。")
             if attempt is not None:
                 attempt.stage = failed_task or active_task or attempt.stage
+            if script == "maa_run.py" and runner.returncode == 4:
+                raise DeviceConnectionError("MAA 与 MuMu 的截图、触控或连接中断。")
             raise RuntimeError(f"{script} exited {runner.returncode}. See the output above.")
 
 
@@ -299,11 +333,21 @@ def run(check, attempt=None, *, profile_digest=None):
         return
     attempt.stage = "Maa"
     LOG.info("Checking the official MAA stable release and resources.")
-    run_module("maa_update.py", ["--install", settings.maa_dir] + (["--check"] if check else []))
+    if not check:
+        record(STATE, attempt, "开始日常，检查版本")
+    run_module("maa_update.py", ["--install", settings.maa_dir] + (["--check"] if check else []), attempt)
     if not check:
         ensure_idle()
     attempt.stage = "Emulator"
-    adb, serial = start_emulator(settings)
+    recovered = False
+    try:
+        adb, serial = start_emulator(settings)
+    except DeviceBootTimeout:
+        if check or day != game_day():
+            raise
+        recovered = True
+        record(STATE, attempt, "MuMu 启动超时，正在重启此实例")
+        adb, serial = start_emulator(settings, restart=True)
     attempt.stage = "Game"
     LOG.info("Checking the Hypergryph Android client.")
     game = ensure_game(adb, serial, check_only=check, work_dir=STATE / "downloads")
@@ -338,7 +382,27 @@ def run(check, attempt=None, *, profile_digest=None):
             raise InactiveLoginReminder("The game day ended before the daily queue resumed.")
         args += ["--expected-profile-sha256", profile_digest]
     attempt.stage = "Tasks"
-    run_module("maa_run.py", args + (["--check"] if check else []), attempt)
+    try:
+        run_module("maa_run.py", args + (["--check"] if check else []), attempt)
+    except DeviceConnectionError:
+        if check or day != game_day() or recovered:
+            raise
+        LOG.warning("MuMu connection recovery: restarting instance %s and resuming with ADB touch.", settings.instance)
+        record(STATE, attempt, problem(attempt.stage, attempt.diagnostic) + "；正在重启此实例并续跑")
+        attempt.diagnostic = ""
+        attempt.stage = "Emulator"
+        new_adb, new_serial = start_emulator(settings, restart=True)
+        if (new_adb, new_serial) != (adb, serial):
+            raise RuntimeError("MuMu device address changed; refusing to resume the previous queue.")
+        open_game(adb, serial)
+        if day != game_day():
+            raise RuntimeError("游戏日已切换，结束上一日的恢复。")
+        attempt.stage = "Tasks"
+        try:
+            run_module("maa_run.py", args + ["--touch-mode", "adb"], attempt)
+        except DeviceConnectionError:
+            attempt.stage = "Device"
+            raise
     if not check:
         progress = json.loads(checkpoint.read_text(encoding="utf-8"))
         if progress.get("queue_complete") is not True:
@@ -493,6 +557,7 @@ def main(*, installed=False):
                 else:
                     LOG.exception("Daily run failed during %s.", attempt.stage)
                 if not args.check:
+                    record(STATE, attempt, "等待登录" if login else problem(attempt.stage, attempt.diagnostic + " " + str(exc)))
                     ticket = None
                     if installed and login and attempt.settings is not None:
                         try:

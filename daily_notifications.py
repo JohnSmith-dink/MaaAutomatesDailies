@@ -15,6 +15,7 @@ class DailyAttempt:
     instance: str = "unconfigured"
     stage: str = "Config"
     settings: Settings | None = None
+    diagnostic: str = ""
 
 
 def show_toast(kind, attempt, ticket=None, *, fallback_shown=False):

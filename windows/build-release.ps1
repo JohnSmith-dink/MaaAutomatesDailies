@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+$')]
-    [string] $Version = 'v0.8.0'
+    [string] $Version = 'v0.9.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,7 +31,7 @@ $innoSha256 = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
 $publicFiles = @(
     'run_daily.py', 'maa_run.py', 'maa_update.py', 'maa_config.py', 'game_update.py',
     'setup_tools.py', 'launcher_update.py', 'launcher-update.ps1', 'register-task.ps1',
-    'daily_notifications.py', 'notify-daily.ps1', 'login_ticket.py', 'home_screen.py',
+    'daily_notifications.py', 'notify-daily.ps1', 'login_ticket.py', 'home_screen.py', 'run_history.py',
     'daily_tasks.json', 'config.example.json'
 )
 

@@ -106,6 +106,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\register-task.ps1 -Dai
 
 ## 运行记录与续跑
 
+安装版首页的 **「近七天记录」** 显示当前 MuMu 实例今天最后一次有记录的活动。点开可查看最近七个游戏日的启动、任务进度、失败原因、完成与关停时间，窗口每 15 秒刷新。旧版留下的完成记录也能显示；同一天多个实例共用的旧日志无法区分时，只显示能归属到该实例的进度。没有记录的日期会标为「暂无运行记录」。
+
+MuMu 冷启动时可能暂时查不到刚启动的实例。启动器会等待实例就绪。在日常中遇到启动超时、连接中断或持续截不到画面，会尝试重启目标实例一次。恢复作业读取当天进度，并在连接故障后改用 ADB 触控。仍失败时保留记录并发出通知。GitHub 版本接口限流时，程序改从 MAA 官方稳定版清单和 GitHub 发布页核对版本和校验值。
+
+Windows 会在电脑恢复可用后补跑错过的计划。如果要在睡眠中准点运行，可在 Windows 任务计划程序里为 `MAA-Arknights-Daily` 勾选「唤醒计算机运行此任务」。实际唤醒取决于硬件和接电、电池各自的电源策略；再次从启动器调整时间会保留这个选项。
+
 ### 失败时的 Windows 通知
 
 Windows 安装版需要你登录或验证账号时，**点一下登录提醒**。从 v0.8.0 起，提醒会直接打开当时运行日常的 MuMu 实例和《明日方舟》。在游戏里完成验证，收起签到或公告弹窗，停在能看到「终端」入口的游戏首页即可。程序连续两次识别到首页后，会自动接着跑当天剩余任务。启动器可以一直关着。
@@ -146,7 +152,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\build-release.
 
 ## Code signing policy
 
-v0.8.0 的 Windows 安装程序尚未签名。项目已提交 SignPath Foundation 免费开源签名申请，正在等待审核。拟签名的文件是本项目编译的启动器和安装程序。计划由维护者 JohnSmith-dink 审查发布代码、核对公开提交与构建产物，并逐次批准签名。[Windows 发布记录](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases) · [SignPath Foundation 的签名条件](https://signpath.org/terms)
+v0.9.0 的 Windows 安装程序尚未签名。项目已提交 SignPath Foundation 免费开源签名申请。拟签名的文件是本项目编译的启动器和安装程序。计划由维护者 JohnSmith-dink 审查发布代码、核对公开提交与构建产物，并逐次批准签名。[Windows 发布记录](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases) · [SignPath Foundation 的签名条件](https://signpath.org/terms)
 
 ## 隐私与联网
 

@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('\A(?:[0-9]+|unconfigured)\z')][string] $Instance,
     [string] $Ticket,
     [switch] $FallbackShown,
-    [ValidateSet('Config','Maa','Emulator','Game','Home','StartUp','Tasks','Resources','Shutdown',
+    [ValidateSet('Config','Maa','Emulator','Game','Home','StartUp','Tasks','Resources','Shutdown','Device',
                  'Fight','Recruit','Infrast','Mall','Award','Visit')][string] $Stage = 'Tasks'
 )
 
@@ -64,6 +64,7 @@ if ($Kind -eq 'Login') {
         Config    { '无法读取运行配置。请打开启动器，在高级设置中确认安装目录和 MuMu 实例。' }
         Maa       { 'MAA 更新或准备失败。请检查网络连接，并确认 MAA 已结束其他任务。' }
         Emulator  { '无法启动或连接 MuMu。请确认所选实例能正常开机。' }
+        Device    { '已重试目标实例，截图或连接仍不可用。请检查 MuMu，在启动器的「近七天记录」中查看进度。' }
         Game      { '无法安装或更新明日方舟。请检查模拟器的网络和存储空间。' }
         Home      { '无法识别游戏首页。请检查 MAA 资源，切换到游戏的日间主题后，可从启动器继续日常。' }
         StartUp   { '未进入游戏首页。请在 MuMu 中检查登录、维护公告和资源下载进度。' }

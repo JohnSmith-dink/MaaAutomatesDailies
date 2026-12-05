@@ -138,13 +138,14 @@ if ($existing) {
 $trigger = New-ScheduledTaskTrigger -Daily -At $triggerAt
 # A timezone-free task boundary follows the Windows local clock after timezone changes.
 $trigger.StartBoundary = $triggerAt.ToString("yyyy-MM-dd'T'HH:mm:ss", [Globalization.CultureInfo]::InvariantCulture)
+$wake = $existing -and $existing.Settings.WakeToRun
 $plan = @{
     TaskPath = '\'
     TaskName = $TaskName
     Action = New-ScheduledTaskAction -Execute $pythonw -Argument $arguments -WorkingDirectory $root
     Trigger = $trigger
     Principal = New-ScheduledTaskPrincipal -UserId $userSid -LogonType Interactive -RunLevel Limited
-    Settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 15) -ExecutionTimeLimit (New-TimeSpan -Hours 5) -MultipleInstances IgnoreNew
+    Settings = New-ScheduledTaskSettingsSet -WakeToRun:$wake -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 15) -ExecutionTimeLimit (New-TimeSpan -Hours 5) -MultipleInstances IgnoreNew
 }
 
 if ($PSCmdlet.ShouldProcess("\$TaskName", "Schedule $pythonw $arguments daily at $DailyTime local time")) {

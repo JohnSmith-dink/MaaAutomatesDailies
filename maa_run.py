@@ -52,6 +52,20 @@ class LoginRequired(RuntimeError):
     pass
 
 
+class DeviceConnectionError(RuntimeError):
+    pass
+
+
+def screen_available(adb, serial):
+    # Count on Android so the probe transfers no screenshots to disk or the PC.
+    try:
+        result = subprocess.run([str(adb), "-s", serial, "shell", "screencap | wc -c"],
+                                capture_output=True, timeout=12, creationflags=subprocess.CREATE_NO_WINDOW)
+        return result.returncode == 0 and int(result.stdout.strip()) > 1024
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False
+
+
 def shows_login_prompt(raw):
     # uiautomator appends a status line after the XML. Only inspect the game
     # in the active window, never an input method or another app's controls.
@@ -248,11 +262,11 @@ def run(args, parent_lost=None):
     success = False
     started = False
     try:
-        if not core.set_instance_option(InstanceOptionType.touch_type, "minitouch"):
+        if not core.set_instance_option(InstanceOptionType.touch_type, args.touch_mode):
             raise RuntimeError("MaaCore rejected the configured touch mode")
         check_parent(parent_lost)
         if not args.check and not core.connect(str(args.adb), args.serial, "MuMuEmulator12"):
-            raise RuntimeError("MaaCore failed to connect to the selected MuMu device")
+            raise DeviceConnectionError("MaaCore failed to connect to the selected MuMu device")
         ids = {}
         for name, params in pending.items():
             task_id = core.append_task(name, params)
@@ -269,8 +283,15 @@ def run(args, parent_lost=None):
         idle_since = None
         failed = set()
         finished_this_run = set()
+        next_probe = time.monotonic() + 150
+        missed_probes = 0
         while True:
             check_parent(parent_lost)
+            if time.monotonic() >= next_probe:
+                missed_probes = 0 if screen_available(args.adb, args.serial) else missed_probes + 1
+                if missed_probes >= 3:
+                    raise DeviceConnectionError("MaaCore error: ScreencapFailed (three failed device probes)")
+                next_probe = time.monotonic() + (20 if missed_probes else 150)
             try:
                 code, info = events.get(timeout=0.25)
             except Empty:
@@ -283,9 +304,13 @@ def run(args, parent_lost=None):
                 continue
             name = ids.get(info.get("taskid"), info.get("taskchain", "unknown"))
             if code in (0, 1, 2):
+                if code == 2 and info.get("what") in {"Disconnect", "ConnectFailed", "ScreencapFailed", "TouchModeNotAvailable"}:
+                    raise DeviceConnectionError(f"MaaCore error: {info['what']}")
                 raise RuntimeError(f"MaaCore error: {info.get('what') or code}")
             if code == 10001:
                 emit(f"START {name}")
+                next_probe = time.monotonic() + 150
+                missed_probes = 0
             elif code == 10002 and name in pending:
                 if name in failed:
                     continue
@@ -320,6 +345,13 @@ def run(args, parent_lost=None):
                 success = True
                 emit("COMPLETE " + ", ".join(tasks))
                 return
+    except DeviceConnectionError:
+        # A frozen native controller can also hang in stop/destruction. The
+        # enclosing process may recover only after this worker has fully exited.
+        timer = threading.Timer(25, os._exit, args=(4,))
+        timer.daemon = True
+        timer.start()
+        raise
     finally:
         if started and not success:
             core.stop()
@@ -334,6 +366,7 @@ def main():
     parser.add_argument("--tasks", type=Path, default=PROFILE)
     parser.add_argument("--expected-profile-sha256", help=argparse.SUPPRESS)
     parser.add_argument("--client-type", choices=["Official", "Bilibili"], default="Official")
+    parser.add_argument("--touch-mode", choices=["minitouch", "adb"], default="minitouch")
     parser.add_argument("--checkpoint", type=Path, help="Per-game-day progress file for this device")
     parser.add_argument("--core-log-dir", type=Path,
                         default=Path(os.getenv("LOCALAPPDATA", ".")) / "MAA-Daily" / "core")
@@ -366,6 +399,9 @@ if __name__ == "__main__":
     except LoginRequired as exc:
         print(exc, file=sys.stderr, flush=True)
         sys.exit(3)
+    except DeviceConnectionError as exc:
+        print(f"MAA daily failed: {exc}", file=sys.stderr, flush=True)
+        sys.exit(4)
     except (OSError, ValueError, KeyError, ImportError, RuntimeError) as exc:
         print(f"MAA daily failed: {exc}", file=sys.stderr, flush=True)
         sys.exit(1)

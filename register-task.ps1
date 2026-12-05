@@ -5,6 +5,9 @@ param(
     [ValidatePattern('^[^\\/:*?"<>|]+$')]
     [string] $TaskName = 'MAA-Arknights-Daily',
     [string] $DailyTime,
+    [ValidateSet('Logon','Daily')]
+    [string] $ScheduleMode,
+    [switch] $WakeToRun,
     [switch] $UnregisterThisInstallation
 )
 
@@ -41,20 +44,34 @@ if ($UnregisterThisInstallation) {
 
 if (!(Test-Path -LiteralPath $entry -PathType Leaf)) { throw "Daily runner missing: $entry" }
 $timeError = 'Daily time must be a 24-hour HH:mm string between 00:00 and 23:59, for example 08:05.'
-if (-not $PSBoundParameters.ContainsKey('DailyTime')) {
-    $DailyTime = '12:30'
-    $configPath = Join-Path $root 'config.local.json'
-    if (Test-Path -LiteralPath $configPath -PathType Leaf) {
-        try {
-            $configText = Get-Content -Raw -Encoding UTF8 -LiteralPath $configPath
-            $config = ConvertFrom-Json -InputObject $configText -ErrorAction Stop
-        } catch {
+$configObj = $null
+$configPath = Join-Path $root 'config.local.json'
+if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+    try {
+        $configText = Get-Content -Raw -Encoding UTF8 -LiteralPath $configPath
+        $configObj = ConvertFrom-Json -InputObject $configText -ErrorAction Stop
+    } catch {
+        if (-not $PSBoundParameters.ContainsKey('DailyTime') -or -not $PSBoundParameters.ContainsKey('ScheduleMode')) {
             throw 'Could not read config.local.json. Use a valid UTF-8 JSON object.'
         }
-        if ($config -isnot [pscustomobject] -or !$configText.TrimStart().StartsWith('{')) {
-            throw 'config.local.json must contain a JSON object.'
+    }
+    if ($null -ne $configObj -and ($configObj -isnot [pscustomobject] -or !$configText.TrimStart().StartsWith('{'))) {
+        throw 'config.local.json must contain a JSON object.'
+    }
+}
+if (-not $PSBoundParameters.ContainsKey('ScheduleMode')) {
+    $ScheduleMode = 'Daily'
+    if ($null -ne $configObj) {
+        $modeProp = $configObj.PSObject.Properties['schedule_mode']
+        if ($null -ne $modeProp -and $modeProp.Value -is [string] -and $modeProp.Value.Trim().ToLowerInvariant() -eq 'logon') {
+            $ScheduleMode = 'Logon'
         }
-        $setting = $config.PSObject.Properties['daily_time']
+    }
+}
+if (-not $PSBoundParameters.ContainsKey('DailyTime')) {
+    $DailyTime = '12:30'
+    if ($null -ne $configObj) {
+        $setting = $configObj.PSObject.Properties['daily_time']
         if ($null -ne $setting) {
             if ($setting.Value -isnot [string]) { throw $timeError }
             $DailyTime = $setting.Value
@@ -135,20 +152,38 @@ if ($existing) {
     }
 }
 
-$trigger = New-ScheduledTaskTrigger -Daily -At $triggerAt
-# A timezone-free task boundary follows the Windows local clock after timezone changes.
-$trigger.StartBoundary = $triggerAt.ToString("yyyy-MM-dd'T'HH:mm:ss", [Globalization.CultureInfo]::InvariantCulture)
-$wake = $existing -and $existing.Settings.WakeToRun
+if ($ScheduleMode -eq 'Logon') {
+    $logonTrigger = New-ScheduledTaskTrigger -AtLogOn -User $userSid
+    $logonTrigger.Delay = 'PT5M'
+    $fallbackAt = [DateTime]::Today.AddHours(4).AddMinutes(30)
+    $fallbackTrigger = New-ScheduledTaskTrigger -Daily -At $fallbackAt
+    $fallbackTrigger.StartBoundary = $fallbackAt.ToString("yyyy-MM-dd'T'HH:mm:ss", [Globalization.CultureInfo]::InvariantCulture)
+    $triggers = @($logonTrigger, $fallbackTrigger)
+    $summaryText = "at logon (5 min delay) with 04:30 daily fallback"
+} else {
+    $dailyTrigger = New-ScheduledTaskTrigger -Daily -At $triggerAt
+    # A timezone-free task boundary follows the Windows local clock after timezone changes.
+    $dailyTrigger.StartBoundary = $triggerAt.ToString("yyyy-MM-dd'T'HH:mm:ss", [Globalization.CultureInfo]::InvariantCulture)
+    $triggers = @($dailyTrigger)
+    $summaryText = "daily at $DailyTime local time"
+}
+if ($PSBoundParameters.ContainsKey('WakeToRun')) {
+    $wake = [bool]$WakeToRun
+} elseif ($null -ne $configObj -and $null -ne $configObj.PSObject.Properties['wake_to_run']) {
+    $wake = [bool]$configObj.PSObject.Properties['wake_to_run'].Value
+} else {
+    $wake = [bool]($existing -and $existing.Settings.WakeToRun)
+}
 $plan = @{
     TaskPath = '\'
     TaskName = $TaskName
     Action = New-ScheduledTaskAction -Execute $pythonw -Argument $arguments -WorkingDirectory $root
-    Trigger = $trigger
+    Trigger = $triggers
     Principal = New-ScheduledTaskPrincipal -UserId $userSid -LogonType Interactive -RunLevel Limited
     Settings = New-ScheduledTaskSettingsSet -WakeToRun:$wake -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 15) -ExecutionTimeLimit (New-TimeSpan -Hours 5) -MultipleInstances IgnoreNew
 }
 
-if ($PSCmdlet.ShouldProcess("\$TaskName", "Schedule $pythonw $arguments daily at $DailyTime local time")) {
+if ($PSCmdlet.ShouldProcess("\$TaskName", "Schedule $pythonw $arguments $summaryText")) {
     Register-ScheduledTask @plan -Description $description -Force:([bool]$existing) | Out-Null
-    Write-Output "Scheduled '\$TaskName' for $DailyTime local time when the current Windows user is logged in."
+    Write-Output "Scheduled '\$TaskName' $summaryText when the current Windows user is logged in."
 }

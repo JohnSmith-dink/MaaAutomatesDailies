@@ -19,7 +19,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.13.0.0")]
+[assembly: AssemblyVersion("0.14.0.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -155,6 +155,9 @@ namespace MaaAutomatesDailies
         public string mumu_dir { get; set; }
         public int? instance { get; set; }
         public string daily_time { get; set; }
+        public string schedule_mode { get; set; }
+        public bool wake_to_run { get; set; }
+        public bool logon_prompt_dismissed { get; set; }
     }
 
     internal sealed class StageMessage
@@ -182,8 +185,10 @@ namespace MaaAutomatesDailies
         public Dictionary<string, object> active_run { get; set; }
         public bool scheduled { get; set; }
         public bool schedule_enabled { get; set; }
+        public string schedule_mode { get; set; }
         public string schedule_time { get; set; }
         public string schedule_due { get; set; }
+        public bool wake_to_run { get; set; }
         public bool today_done { get; set; }
         public string today_finished_at { get; set; }
         public string today_warning { get; set; }
@@ -309,6 +314,10 @@ namespace MaaAutomatesDailies
         private readonly Panel homeHost = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         // State A: Unmanaged
         private readonly TableLayoutPanel panelUnmanaged = new TableLayoutPanel();
+        private readonly RadioButton modeLogonRadio = new RadioButton();
+        private readonly RadioButton modeDailyRadio = new RadioButton();
+        private readonly CheckBox wakeCheckBox = new CheckBox();
+        private readonly Label modeLogonHint = new Label();
         private readonly Button startManagedButton;
         // State B: Running
         private readonly TableLayoutPanel panelRunning = new TableLayoutPanel();
@@ -319,9 +328,13 @@ namespace MaaAutomatesDailies
         private readonly TableLayoutPanel panelManaged = new TableLayoutPanel();
         private readonly Label managedStatusLabel = new Label();
         private readonly Label managedNoticeLabel = new Label();
+        private readonly FlowLayoutPanel managedUpgradeBar = new FlowLayoutPanel();
         private readonly TableLayoutPanel managedCheckin = new TableLayoutPanel();
         private readonly Panel managedTimeEditor = new Panel();
+        private readonly RadioButton editLogonRadio = new RadioButton();
+        private readonly RadioButton editDailyRadio = new RadioButton();
         private readonly DateTimePicker managedTimePicker = new DateTimePicker();
+        private readonly CheckBox editWakeCheck = new CheckBox();
         private readonly Button managedRunNowButton;
         private readonly LinkLabel changeTimeLink = new LinkLabel();
         // State D: Needs attention (failure card)
@@ -353,6 +366,10 @@ namespace MaaAutomatesDailies
         private bool editingTime;
         private bool waitingForLogin;
         private string loginProbeFile;
+        private string scheduleMode = "logon";
+        private bool wakeToRun;
+        private bool logonPromptDismissed;
+        private bool legacyFixedTimeConfig;
 
         private bool advanced, detectionStarted;
         private int? chosenInstance;
@@ -544,27 +561,72 @@ namespace MaaAutomatesDailies
         {
             panelUnmanaged.Dock = DockStyle.Fill;
             panelUnmanaged.BackColor = mist;
-            panelUnmanaged.Padding = new Padding(16, 16, 16, 14);
+            panelUnmanaged.Padding = new Padding(16, 12, 16, 10);
             panelUnmanaged.ColumnCount = 1;
             panelUnmanaged.RowCount = 3;
             panelUnmanaged.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            panelUnmanaged.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            panelUnmanaged.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+            panelUnmanaged.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            panelUnmanaged.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
             panelUnmanaged.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-            var heading = Caption("每天自动帮你清完明日方舟日常", 11, true);
+            var heading = Caption("选择自动运行方式", 10.5F, true);
             panelUnmanaged.Controls.Add(heading, 0, 0);
 
-            var actionRow = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 4, RowCount = 1 };
-            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
-            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 98));
+            var actionRow = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 2, RowCount = 1 };
             actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
-            actionRow.Controls.Add(Caption("每日运行时间", 9.5F, false), 0, 0);
-            actionRow.Controls.Add(dailyTime, 1, 0);
-            startManagedButton.Height = 40;
-            startManagedButton.Margin = new Padding(0, 6, 0, 6);
-            actionRow.Controls.Add(startManagedButton, 3, 0);
+
+            var modeStack = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 1, RowCount = 2 };
+            modeStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            modeStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            modeStack.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var radioRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
+            modeLogonRadio.Text = "开机后自动运行（推荐）";
+            modeLogonRadio.AutoSize = true;
+            modeLogonRadio.Checked = true;
+            modeLogonRadio.Margin = new Padding(0, 7, 14, 0);
+            modeDailyRadio.Text = "每天固定时间";
+            modeDailyRadio.AutoSize = true;
+            modeDailyRadio.Margin = new Padding(0, 7, 6, 0);
+            dailyTime.Margin = new Padding(0, 4, 0, 0);
+            dailyTime.Enabled = false;
+            controlsDuringIdle.Add(modeLogonRadio);
+            controlsDuringIdle.Add(modeDailyRadio);
+            radioRow.Controls.Add(modeLogonRadio);
+            radioRow.Controls.Add(modeDailyRadio);
+            radioRow.Controls.Add(dailyTime);
+            modeStack.Controls.Add(radioRow, 0, 0);
+
+            var subRow = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            modeLogonHint.Dock = DockStyle.Fill;
+            modeLogonHint.ForeColor = muted;
+            modeLogonHint.TextAlign = ContentAlignment.MiddleLeft;
+            modeLogonHint.Text = "开机 5 分钟后自动执行；长期不关机则每天 04:30 兜底运行。";
+            wakeCheckBox.Text = "允许唤醒电脑执行（休眠/睡眠时按时唤醒）";
+            wakeCheckBox.AutoSize = true;
+            wakeCheckBox.Location = new Point(2, 6);
+            wakeCheckBox.Visible = false;
+            controlsDuringIdle.Add(wakeCheckBox);
+            subRow.Controls.Add(modeLogonHint);
+            subRow.Controls.Add(wakeCheckBox);
+            modeStack.Controls.Add(subRow, 0, 1);
+
+            EventHandler syncModeA = delegate {
+                scheduleMode = modeLogonRadio.Checked ? "logon" : "daily";
+                dailyTime.Enabled = modeDailyRadio.Checked;
+                modeLogonHint.Visible = modeLogonRadio.Checked;
+                wakeCheckBox.Visible = modeDailyRadio.Checked;
+                if (modeLogonRadio.Checked) wakeCheckBox.Checked = false;
+            };
+            modeLogonRadio.CheckedChanged += syncModeA;
+            modeDailyRadio.CheckedChanged += syncModeA;
+            wakeCheckBox.CheckedChanged += delegate { wakeToRun = wakeCheckBox.Checked; };
+
+            actionRow.Controls.Add(modeStack, 0, 0);
+            startManagedButton.Height = 42;
+            startManagedButton.Margin = new Padding(8, 12, 0, 12);
+            actionRow.Controls.Add(startManagedButton, 1, 0);
             panelUnmanaged.Controls.Add(actionRow, 0, 1);
 
             var hint = Caption("首次托管会自动准备所需组件并安装游戏，第一次约需 30–60 分钟。", 9, false);
@@ -641,11 +703,48 @@ namespace MaaAutomatesDailies
             managedStatusLabel.ForeColor = ink;
             panelManaged.Controls.Add(managedStatusLabel, 0, 0);
 
+            var noticeHost = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
             managedNoticeLabel.Dock = DockStyle.Fill;
             managedNoticeLabel.TextAlign = ContentAlignment.MiddleLeft;
             managedNoticeLabel.ForeColor = accent;
             managedNoticeLabel.Text = "";
-            panelManaged.Controls.Add(managedNoticeLabel, 0, 1);
+            noticeHost.Controls.Add(managedNoticeLabel);
+
+            managedUpgradeBar.Dock = DockStyle.Fill;
+            managedUpgradeBar.BackColor = mist;
+            managedUpgradeBar.WrapContents = false;
+            managedUpgradeBar.Visible = false;
+            managedUpgradeBar.Margin = Padding.Empty;
+            var upgLbl = new Label { Text = "新版本支持开机后自动运行，要切换吗？", AutoSize = true, ForeColor = ink, Margin = new Padding(0, 3, 8, 0) };
+            var upgSwitch = new LinkLabel { Text = "立即切换", AutoSize = true, LinkColor = accent, Margin = new Padding(0, 3, 10, 0) };
+            var upgDismiss = new LinkLabel { Text = "暂不", AutoSize = true, LinkColor = muted, Margin = new Padding(0, 3, 0, 0) };
+            upgSwitch.LinkClicked += async delegate {
+                scheduleMode = "logon";
+                wakeToRun = false;
+                logonPromptDismissed = true;
+                legacyFixedTimeConfig = false;
+                managedUpgradeBar.Visible = false;
+                bool ok = await Execute("正在切换为开机后自动运行", () => Schedule(), false);
+                if (ok)
+                {
+                    managedNoticeLabel.ForeColor = accent;
+                    managedNoticeLabel.Text = "已生效：开机后自动运行（每日 04:30 兜底）。";
+                    await RefreshHistory();
+                }
+            };
+            upgDismiss.LinkClicked += delegate {
+                logonPromptDismissed = true;
+                legacyFixedTimeConfig = false;
+                managedUpgradeBar.Visible = false;
+                try { SaveConfig(); } catch (Exception) { }
+            };
+            controlsDuringIdle.Add(upgSwitch);
+            controlsDuringIdle.Add(upgDismiss);
+            managedUpgradeBar.Controls.Add(upgLbl);
+            managedUpgradeBar.Controls.Add(upgSwitch);
+            managedUpgradeBar.Controls.Add(upgDismiss);
+            noticeHost.Controls.Add(managedUpgradeBar);
+            panelManaged.Controls.Add(noticeHost, 0, 1);
 
             SetupCheckinStrip(managedCheckin);
             panelManaged.Controls.Add(managedCheckin, 0, 2);
@@ -663,7 +762,13 @@ namespace MaaAutomatesDailies
             changeTimeLink.LinkColor = accent;
             changeTimeLink.Margin = new Padding(4, 12, 0, 0);
             changeTimeLink.LinkClicked += delegate {
+                bool isLogon = String.Equals(scheduleMode, "logon", StringComparison.OrdinalIgnoreCase);
+                editLogonRadio.Checked = isLogon;
+                editDailyRadio.Checked = !isLogon;
                 managedTimePicker.Value = dailyTime.Value;
+                managedTimePicker.Enabled = !isLogon;
+                editWakeCheck.Checked = !isLogon && wakeToRun;
+                editWakeCheck.Visible = !isLogon;
                 editingTime = true;
                 managedTimeEditor.Visible = true;
                 managedTimeEditor.BringToFront();
@@ -672,40 +777,65 @@ namespace MaaAutomatesDailies
             normalBar.Controls.Add(changeTimeLink);
             bottom.Controls.Add(normalBar);
 
-            // Inline time editor overlay
+            // Inline schedule editor overlay
             managedTimeEditor.Dock = DockStyle.Fill;
             managedTimeEditor.BackColor = mist;
             managedTimeEditor.Visible = false;
             var editorFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
-            var lbl = new Label { Text = "每天运行时间：", AutoSize = true, Margin = new Padding(0, 10, 6, 0) };
+            editLogonRadio.Text = "开机自动";
+            editLogonRadio.AutoSize = true;
+            editLogonRadio.Margin = new Padding(0, 10, 8, 0);
+            editDailyRadio.Text = "固定时间";
+            editDailyRadio.AutoSize = true;
+            editDailyRadio.Margin = new Padding(0, 10, 4, 0);
             managedTimePicker.Format = DateTimePickerFormat.Custom;
             managedTimePicker.CustomFormat = "HH':'mm";
             managedTimePicker.ShowUpDown = true;
-            managedTimePicker.Width = 82;
-            managedTimePicker.Margin = new Padding(0, 7, 10, 0);
+            managedTimePicker.Width = 68;
+            managedTimePicker.Margin = new Padding(0, 7, 6, 0);
+            editWakeCheck.Text = "唤醒电脑";
+            editWakeCheck.AutoSize = true;
+            editWakeCheck.Margin = new Padding(0, 10, 8, 0);
+            EventHandler syncEditMode = delegate {
+                managedTimePicker.Enabled = editDailyRadio.Checked;
+                editWakeCheck.Visible = editDailyRadio.Checked;
+                if (editLogonRadio.Checked) editWakeCheck.Checked = false;
+            };
+            editLogonRadio.CheckedChanged += syncEditMode;
+            editDailyRadio.CheckedChanged += syncEditMode;
+
             var saveTimeBtn = new Button {
-                Text = "确定并生效", Width = 100, Height = 30, Margin = new Padding(0, 5, 6, 0),
+                Text = "确定并生效", Width = 92, Height = 30, Margin = new Padding(0, 5, 6, 0),
                 FlatStyle = FlatStyle.Flat, BackColor = accent, ForeColor = Color.White
             };
             saveTimeBtn.FlatAppearance.BorderColor = accent;
             saveTimeBtn.Click += async delegate {
+                scheduleMode = editLogonRadio.Checked ? "logon" : "daily";
                 dailyTime.Value = managedTimePicker.Value;
+                wakeToRun = editDailyRadio.Checked && editWakeCheck.Checked;
+                logonPromptDismissed = true;
+                legacyFixedTimeConfig = false;
                 editingTime = false;
                 managedTimeEditor.Visible = false;
-                bool ok = await Execute("正在保存运行时间", () => Schedule(), false);
+                bool ok = await Execute("正在保存运行方式", () => Schedule(), false);
                 if (ok)
                 {
-                    managedNoticeLabel.Text = "已生效：每天 " + SelectedDailyTime() + " 自动运行。";
+                    managedNoticeLabel.ForeColor = accent;
+                    managedNoticeLabel.Text = scheduleMode == "logon"
+                        ? "已生效：开机后自动运行（每日 04:30 兜底）。"
+                        : "已生效：每天 " + SelectedDailyTime() + " 自动运行" + (wakeToRun ? "（允许唤醒电脑）。" : "。");
                     await RefreshHistory();
                 }
             };
-            var cancelTimeBtn = new Button { Text = "取消", Width = 68, Height = 30, Margin = new Padding(0, 5, 0, 0), UseVisualStyleBackColor = true };
+            var cancelTimeBtn = new Button { Text = "取消", Width = 58, Height = 30, Margin = new Padding(0, 5, 0, 0), UseVisualStyleBackColor = true };
             cancelTimeBtn.Click += delegate {
                 editingTime = false;
                 managedTimeEditor.Visible = false;
             };
-            editorFlow.Controls.Add(lbl);
+            editorFlow.Controls.Add(editLogonRadio);
+            editorFlow.Controls.Add(editDailyRadio);
             editorFlow.Controls.Add(managedTimePicker);
+            editorFlow.Controls.Add(editWakeCheck);
             editorFlow.Controls.Add(saveTimeBtn);
             editorFlow.Controls.Add(cancelTimeBtn);
             managedTimeEditor.Controls.Add(editorFlow);
@@ -1193,13 +1323,25 @@ namespace MaaAutomatesDailies
                 }
                 else
                 {
-                    string schedTime = String.IsNullOrEmpty(latestStatus.schedule_time) ? SelectedDailyTime() : latestStatus.schedule_time;
-                    if (latestStatus.schedule_due == "overdue")
-                        managedStatusLabel.Text = "⏳ 今天计划 " + schedTime + " 运行，尚未执行";
+                    if (String.Equals(latestStatus.schedule_mode, "logon", StringComparison.OrdinalIgnoreCase))
+                    {
+                        managedStatusLabel.Text = "⏳ 开机后自动运行（每日 04:30 兜底）";
+                    }
                     else
-                        managedStatusLabel.Text = "⏳ 今天将在 " + schedTime + " 运行";
+                    {
+                        string schedTime = String.IsNullOrEmpty(latestStatus.schedule_time) ? SelectedDailyTime() : latestStatus.schedule_time;
+                        if (latestStatus.schedule_due == "overdue")
+                            managedStatusLabel.Text = "⏳ 今天计划 " + schedTime + " 运行，尚未执行";
+                        else
+                            managedStatusLabel.Text = "⏳ 今天将在 " + schedTime + " 运行";
+                    }
                     managedStatusLabel.ForeColor = ink;
                 }
+                bool showUpgradePrompt = !logonPromptDismissed && legacyFixedTimeConfig &&
+                    !String.Equals(latestStatus.schedule_mode, "logon", StringComparison.OrdinalIgnoreCase) &&
+                    String.IsNullOrEmpty(managedNoticeLabel.Text);
+                managedUpgradeBar.Visible = showUpgradePrompt;
+                if (showUpgradePrompt) managedUpgradeBar.BringToFront();
                 if (latestStatus.days != null) UpdateCheckinStrip(managedCheckin, latestStatus.days);
                 if (!editingTime) managedTimeEditor.Visible = false;
                 ShowOnlyPanel(panelManaged);
@@ -1894,6 +2036,22 @@ namespace MaaAutomatesDailies
                     else
                         Append("配置中的每日时间格式有误，已使用 12:30。");
                 }
+                if (String.IsNullOrWhiteSpace(cfg.schedule_mode))
+                {
+                    // Existing user upgrading from v0.13 or earlier: keep fixed-time mode and offer one-time switch.
+                    scheduleMode = "daily";
+                    legacyFixedTimeConfig = !cfg.logon_prompt_dismissed;
+                }
+                else
+                {
+                    scheduleMode = String.Equals(cfg.schedule_mode.Trim(), "logon", StringComparison.OrdinalIgnoreCase) ? "logon" : "daily";
+                    legacyFixedTimeConfig = false;
+                }
+                wakeToRun = cfg.wake_to_run;
+                logonPromptDismissed = cfg.logon_prompt_dismissed;
+                modeLogonRadio.Checked = (scheduleMode == "logon");
+                modeDailyRadio.Checked = (scheduleMode != "logon");
+                wakeCheckBox.Checked = wakeToRun;
             }
             catch (Exception ex) { Append("本机配置读取失败：" + ex.Message); }
         }
@@ -1918,7 +2076,10 @@ namespace MaaAutomatesDailies
                 maa_dir = InstalledPath(maa, "MAA", "MAA.exe", "MaaCore.dll"),
                 mumu_dir = InstalledPath(mumu, "MuMu", "mumu-cli.exe", "adb.exe"),
                 instance = CurrentIndex(),
-                daily_time = SelectedDailyTime()
+                daily_time = SelectedDailyTime(),
+                schedule_mode = scheduleMode,
+                wake_to_run = (scheduleMode == "daily" && wakeToRun),
+                logon_prompt_dismissed = logonPromptDismissed
             };
             if (!cfg.instance.HasValue) throw new InvalidDataException("请选择模拟器。");
             string temp = Path.Combine(AppFolder, ".config-" + Guid.NewGuid().ToString("N") + ".tmp");
@@ -2064,7 +2225,9 @@ namespace MaaAutomatesDailies
             }
 
             await EnsureEmulatorResolution(true);
-            Step("mumu", "正在设置每日 " + SelectedDailyTime() + " 自动运行…");
+            Step("mumu", scheduleMode == "logon"
+                ? "正在设置开机后自动运行（每日 04:30 兜底）…"
+                : "正在设置每日 " + SelectedDailyTime() + " 自动运行…");
             await Schedule();
             return await ExecuteDailyLoop();
         }
@@ -2211,12 +2374,17 @@ namespace MaaAutomatesDailies
         {
             SaveConfig();
             string time = SelectedDailyTime();
+            string modeArg = String.Equals(scheduleMode, "logon", StringComparison.OrdinalIgnoreCase) ? "Logon" : "Daily";
+            bool wakeArg = (modeArg == "Daily" && wakeToRun);
             string ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
             const string command = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $ErrorActionPreference='Stop'; " +
-                "& (Join-Path (Get-Location) 'register-task.ps1') -PythonPath $env:MAA_LAUNCHER_PYTHON -DailyTime $env:MAA_LAUNCHER_DAILY_TIME";
+                "$wake = ($env:MAA_LAUNCHER_WAKE_TO_RUN -eq '1'); " +
+                "& (Join-Path (Get-Location) 'register-task.ps1') -PythonPath $env:MAA_LAUNCHER_PYTHON -DailyTime $env:MAA_LAUNCHER_DAILY_TIME -ScheduleMode $env:MAA_LAUNCHER_SCHEDULE_MODE -WakeToRun:$wake";
             await Command(ps, new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) }, false, time);
-            return "定时任务已设为每日 " + time + "。";
+                "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) }, false, time, modeArg, wakeArg);
+            return modeArg == "Logon"
+                ? "定时任务已设为开机后自动运行（每日 04:30 兜底）。"
+                : "定时任务已设为每日 " + time + (wakeArg ? "（允许唤醒电脑）。" : "。");
         }
 
         private string[] PythonArgs(string module, params string[] args)
@@ -2249,7 +2417,7 @@ namespace MaaAutomatesDailies
             return escaped.Append('\\', 2 * slashes).Append('"').ToString();
         }
 
-        private async Task<string> Command(string exe, string[] args, bool jsonResult, string scheduleTime = null)
+        private async Task<string> Command(string exe, string[] args, bool jsonResult, string scheduleTime = null, string schedMode = null, bool wake = false)
         {
             if (closing) throw new OperationCanceledException();
             using (var job = CommandJob.Create())
@@ -2258,7 +2426,7 @@ namespace MaaAutomatesDailies
                 bool exited = false;
                 try
                 {
-                    string result = await Task.Run(() => RunCommand(exe, args, jsonResult, job, () => exited = true, scheduleTime));
+                    string result = await Task.Run(() => RunCommand(exe, args, jsonResult, job, () => exited = true, scheduleTime, schedMode, wake));
                     if (closing) throw new OperationCanceledException();
                     return result;
                 }
@@ -2271,7 +2439,7 @@ namespace MaaAutomatesDailies
             }
         }
 
-        private string RunCommand(string exe, string[] args, bool jsonResult, CommandJob job, Action onExit, string scheduleTime)
+        private string RunCommand(string exe, string[] args, bool jsonResult, CommandJob job, Action onExit, string scheduleTime, string schedMode, bool wake)
         {
             if (!File.Exists(exe)) throw new FileNotFoundException("运行文件缺失，请完整解压程序包：" + exe);
             // The gate does no work until assigned, including when the GUI dies between
@@ -2288,6 +2456,8 @@ namespace MaaAutomatesDailies
             info.EnvironmentVariables["MAA_LAUNCHER_PYTHON"] = Python;
             info.EnvironmentVariables["MAA_LAUNCHER_GUI"] = "1";
             if (scheduleTime != null) info.EnvironmentVariables["MAA_LAUNCHER_DAILY_TIME"] = scheduleTime;
+            if (schedMode != null) info.EnvironmentVariables["MAA_LAUNCHER_SCHEDULE_MODE"] = schedMode;
+            info.EnvironmentVariables["MAA_LAUNCHER_WAKE_TO_RUN"] = wake ? "1" : "0";
             using (var process = new Process { StartInfo = info })
             {
                 string last = "", error = "";

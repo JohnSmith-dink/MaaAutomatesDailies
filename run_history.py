@@ -126,7 +126,8 @@ def day_report(state, instance, day):
 
 
 def schedule_info(xml, app, now):
-    empty = {"registered": False, "enabled": False, "time": "", "due": "", "status": ""}
+    empty = {"registered": False, "enabled": False, "mode": "daily", "time": "", "due": "",
+             "wake_to_run": False, "status": ""}
     if isinstance(xml, bytes):
         if xml.startswith((b"\xff\xfe", b"\xfe\xff")):
             xml = xml.decode("utf-16")
@@ -141,13 +142,31 @@ def schedule_info(xml, app, now):
     action = root.find("{*}Actions/{*}Exec")
     if action is None or Path(action.findtext("{*}WorkingDirectory") or "") != app:
         return empty
+    wake_to_run = (root.findtext("{*}Settings/{*}WakeToRun") or "").strip().lower() == "true"
     if root.findtext("{*}Settings/{*}Enabled") == "false":
-        return {"registered": True, "enabled": False, "time": "", "due": "paused", "status": "每日计划已暂停"}
-    trigger = root.find("{*}Triggers/{*}CalendarTrigger")
+        return {"registered": True, "enabled": False, "mode": "daily", "time": "", "due": "paused",
+                "wake_to_run": wake_to_run, "status": "每日计划已暂停"}
+    logon_trigger = root.find("{*}Triggers/{*}LogonTrigger")
+    cal_trigger = root.find("{*}Triggers/{*}CalendarTrigger")
+    if logon_trigger is not None and logon_trigger.findtext("{*}Enabled") != "false":
+        fallback_time = ""
+        if cal_trigger is not None and cal_trigger.find("{*}ScheduleByDay") is not None and cal_trigger.findtext("{*}Enabled") != "false":
+            boundary = cal_trigger.findtext("{*}StartBoundary")
+            if boundary:
+                try:
+                    fallback_time = datetime.fromisoformat(boundary).astimezone().strftime("%H:%M")
+                except ValueError:
+                    fallback_time = ""
+        status = f"开机后自动运行（每日 {fallback_time} 兜底）" if fallback_time else "开机后自动运行"
+        return {"registered": True, "enabled": True, "mode": "logon", "time": fallback_time,
+                "due": "logon", "wake_to_run": wake_to_run, "status": status}
+    trigger = cal_trigger
     if trigger is None or trigger.find("{*}ScheduleByDay") is None:
-        return {"registered": True, "enabled": False, "time": "", "due": "", "status": ""}
+        return {"registered": True, "enabled": False, "mode": "daily", "time": "", "due": "",
+                "wake_to_run": wake_to_run, "status": ""}
     if trigger.findtext("{*}Enabled") == "false":
-        return {"registered": True, "enabled": False, "time": "", "due": "paused", "status": "每日触发器已暂停"}
+        return {"registered": True, "enabled": False, "mode": "daily", "time": "", "due": "paused",
+                "wake_to_run": wake_to_run, "status": "每日触发器已暂停"}
     start = datetime.fromisoformat(trigger.findtext("{*}StartBoundary")).astimezone()
     now = now.astimezone()
     today = (now.astimezone(CST) - timedelta(hours=4)).date()
@@ -160,9 +179,10 @@ def schedule_info(xml, app, now):
         if (due.astimezone(CST) - timedelta(hours=4)).date() == today and due.date() >= start.date():
             upcoming = now < due
             status = ("未到计划时间 " if upcoming else "已过计划时间 ") + due.strftime("%H:%M") + "（本地）"
-            return {"registered": True, "enabled": True, "time": due.strftime("%H:%M"),
-                    "due": "upcoming" if upcoming else "overdue", "status": status}
-    return {"registered": True, "enabled": True, "time": time_str, "due": "", "status": ""}
+            return {"registered": True, "enabled": True, "mode": "daily", "time": due.strftime("%H:%M"),
+                    "due": "upcoming" if upcoming else "overdue", "wake_to_run": wake_to_run, "status": status}
+    return {"registered": True, "enabled": True, "mode": "daily", "time": time_str, "due": "",
+            "wake_to_run": wake_to_run, "status": ""}
 
 
 def schedule_status(xml, app, now):
@@ -283,8 +303,10 @@ def launcher_status(state, instance, now, *, sched=None, running=None):
         "active_run": active,
         "scheduled": bool(sched.get("registered")),
         "schedule_enabled": bool(sched.get("registered") and sched.get("enabled")),
+        "schedule_mode": sched.get("mode", "daily"),
         "schedule_time": sched.get("time", ""),
         "schedule_due": sched.get("due", ""),
+        "wake_to_run": bool(sched.get("wake_to_run", False)),
         "today_done": today_done,
         "today_finished_at": today_info.get("finished_at", ""),
         "today_warning": today_info.get("warning", ""),

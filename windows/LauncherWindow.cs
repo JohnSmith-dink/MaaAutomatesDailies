@@ -16,7 +16,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
@@ -27,13 +26,6 @@ namespace MaaAutomatesDailies
     {
         private static readonly string[] StepKeys = { "maa", "mumu", "game", "login", "daily" };
         private static readonly string[] StepNames = { "准备组件", "启动模拟器", "准备游戏", "登录账号", "执行日常" };
-        private static readonly string[] StepPhaseTags = {
-            "PHASE 01 // MAA CORE",
-            "PHASE 02 // EMULATOR",
-            "PHASE 03 // GAME CLIENT",
-            "PHASE 04 // AUTHENTICATION",
-            "PHASE 05 // DAILY OPS"
-        };
 
         private readonly string root = AppDomain.CurrentDomain.BaseDirectory;
         private string AppFolder { get { return System.IO.Path.Combine(root, "app"); } }
@@ -43,72 +35,82 @@ namespace MaaAutomatesDailies
         private readonly JavaScriptSerializer json = new JavaScriptSerializer();
         private readonly Dictionary<string, StageMessage> messages;
         private readonly List<UIElement> controlsDuringIdle = new List<UIElement>();
+        private readonly List<SolidTileButton> advancedToggleButtons = new List<SolidTileButton>();
         private readonly bool installed;
 
-        // Main layout containers
+        // Main layout
         private readonly Grid mainGrid;
-        private readonly Grid homeHost = new Grid();
+        private readonly Grid stageHost = new Grid { MinHeight = 300 };
         private readonly Grid detailsDrawer = new Grid { Visibility = Visibility.Collapsed };
-        private readonly TextBlock historyLinkText = new TextBlock();
-        private readonly TextBlock advancedToggleText = new TextBlock();
         private HistoryWindow historyWindow;
         private string historyReport = "";
         private bool readingHistory;
 
-        // State A (Unmanaged)
-        private readonly Grid panelUnmanaged = new Grid();
-        private readonly ChamferPlate logonCard = new ChamferPlate();
-        private readonly ChamferPlate dailyCard = new ChamferPlate();
-        private readonly TextBlock logonGlyph = new TextBlock();
-        private readonly TextBlock dailyGlyph = new TextBlock();
-        private readonly TacticalTimePicker stateATimePicker = new TacticalTimePicker();
-        private readonly CheckBox wakeCheckBox;
-        private readonly SlabButton startManagedButton;
-
-        // State B (Running)
-        private readonly StackPanel panelRunning = new StackPanel();
-        private readonly RhombusIndicator[] stepNodes = new RhombusIndicator[5];
-        private readonly TextBlock[] stepLabels = new TextBlock[5];
-        private readonly Border[] stepSegments = new Border[4];
-        private readonly TextBlock telemetryPhaseTag = new TextBlock();
-        private readonly TextBlock telemetryDetailText = new TextBlock();
-        private readonly TextBlock telemetryPercentText = new TextBlock();
-        private readonly TextBlock telemetrySubReadout = new TextBlock();
-        private readonly LaserProgressBar laserProgress = new LaserProgressBar();
-
-        // State C (Managed)
-        private readonly StackPanel panelManaged = new StackPanel();
-        private readonly ChamferPlate managedStatusPlate = new ChamferPlate();
-        private readonly TextBlock managedStatusTitle = new TextBlock();
-        private readonly Border managedStatusBadge = new Border();
-        private readonly TextBlock managedStatusBadgeText = new TextBlock();
-        private readonly TextBlock managedStrategyText = new TextBlock();
+        // State 1: Managed (Composition D, Left 5 : Right 7)
+        private readonly Grid panelManaged = new Grid();
+        private readonly Border managedDash = new Border();
+        private readonly TextBlock managedStampText = new TextBlock();
+        private readonly TextBlock managedHeroTitle = new TextBlock();
+        private readonly TextBlock managedWarnText = new TextBlock();
+        private readonly TextBlock managedNextLine1 = new TextBlock();
+        private readonly TextBlock managedNextLine2 = new TextBlock();
         private readonly TextBlock managedNoticeText = new TextBlock();
-        private readonly Border managedUpgradeBanner = new Border { Visibility = Visibility.Collapsed };
-        private readonly Border managedEditorPanel = new Border { Visibility = Visibility.Collapsed };
-        private readonly TacticalButton editLogonToggle = new TacticalButton("开机自动（12:30 兜底）", 6);
-        private readonly TacticalButton editDailyToggle = new TacticalButton("每天固定时间", 6);
-        private readonly TacticalTimePicker editTimePicker = new TacticalTimePicker();
+        private readonly Border managedUpgradeBlock = new Border { Visibility = Visibility.Collapsed };
+        private readonly Grid managedRightNormal = new Grid();
+        private readonly Border managedRightEditor = new Border { Visibility = Visibility.Collapsed };
+        private readonly HeroSlabTile managedRunNowTile;
+        private readonly Grid managedCheckinGrid = new Grid();
+        private readonly SolidTileButton managedEditBtn;
+        private readonly SolidTileButton managedAdvBtn;
+        private readonly SolidTileButton editLogonBtn;
+        private readonly SolidTileButton editDailyBtn;
+        private readonly CompactTimePicker editTimePicker = new CompactTimePicker();
         private readonly CheckBox editWakeCheck;
-        private readonly Grid managedCheckin = new Grid();
-        private readonly SlabButton managedRunNowButton;
-        private readonly TacticalButton changeStrategyButton;
 
-        // State D-1 (In-Window Login Wait)
+        // State 2: Unmanaged (Left 5 : Right 7)
+        private readonly Grid panelUnmanaged = new Grid();
+        private readonly HeroSlabTile startManagedTile;
+        private readonly Border modeLogonTile = new Border();
+        private readonly Border modeDailyTile = new Border();
+        private readonly TextBlock modeLogonWatermark = new TextBlock();
+        private readonly TextBlock modeLogonTitle = new TextBlock();
+        private readonly TextBlock modeLogonBadge = new TextBlock();
+        private readonly TextBlock modeLogonSub = new TextBlock();
+        private readonly TextBlock modeDailyTitle = new TextBlock();
+        private readonly CompactTimePicker stateATimePicker = new CompactTimePicker();
+        private readonly CheckBox wakeCheckBox;
+        private readonly SolidTileButton unmanagedAdvBtn;
+
+        // State 3: Running (Left 6 : Right 6)
+        private readonly Grid panelRunning = new Grid();
+        private readonly TextBlock runningPercentNum = new TextBlock();
+        private readonly TextBlock runningPercentSign = new TextBlock();
+        private readonly TextBlock runningFallbackTitle = new TextBlock();
+        private readonly TextBlock runningDetailText = new TextBlock();
+        private readonly TextBlock runningSubReadout = new TextBlock();
+        private readonly TextBlock runningLogToggle = new TextBlock();
+        private readonly FlatProgressBar runningProgress = new FlatProgressBar();
+        private readonly Border[] stepTiles = new Border[5];
+        private readonly Border[] stepBars = new Border[5];
+        private readonly TextBlock[] stepIdxTexts = new TextBlock[5];
+        private readonly TextBlock[] stepNameTexts = new TextBlock[5];
+        private readonly TextBlock[] stepStateTexts = new TextBlock[5];
+
+        // State 4: Wait Login (Left 5 : Right 7)
         private readonly Grid panelLoginWait = new Grid();
         private readonly TextBlock loginWaitStatusText = new TextBlock();
-        private readonly SlabButton loginDoneButton;
-        private readonly TacticalButton loginCancelButton;
+        private readonly HeroSlabTile loginDoneTile;
+        private readonly SolidTileButton loginCancelBtn;
 
-        // State D-2 (Failure Alert Card)
-        private readonly StackPanel panelAttention = new StackPanel();
+        // State 5: Attention / Failure (Left 5 : Right 7)
+        private readonly Grid panelAttention = new Grid();
         private readonly TextBlock failureTitleText = new TextBlock();
-        private readonly TextBlock failureAdviceText = new TextBlock();
-        private readonly SlabButton failurePrimaryButton;
-        private readonly TacticalButton failureRetryButton;
-        private readonly TacticalButton failureExportButton;
         private readonly TextBlock failureNoticeText = new TextBlock();
-        private readonly Grid attentionCheckin = new Grid();
+        private readonly TextBlock failureAdviceText = new TextBlock();
+        private readonly HeroSlabTile failurePrimaryTile;
+        private readonly SolidTileButton failureRetryBtn;
+        private readonly SolidTileButton failureAdvBtn;
+        private readonly SolidTileButton failureExportBtn;
 
         // Advanced Settings controls
         private readonly TextBox maaBox = Theme.DarkTextBox();
@@ -119,7 +121,7 @@ namespace MaaAutomatesDailies
         // Runtime state
         private LauncherStatus latestStatus;
         private string currentStep = "maa";
-        private string currentProgressText = "正在初始化 PRTS 执勤终端…";
+        private string currentProgressText = "正在准备组件…";
         private string currentSubReadout = "";
         private int currentProgressPercent = -1;
         private string lastErrorStage;
@@ -157,61 +159,57 @@ namespace MaaAutomatesDailies
             messages = LoadMessages();
 
             Title = Program.ProductDisplayName;
-            Width = 668;
+            Width = 660;
             MinWidth = 620;
             SizeToContent = SizeToContent.Height;
             ResizeMode = ResizeMode.CanMinimize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-            mainGrid = TacticalChrome.BuildFrame(
-                this,
-                "MAD / 方舟日常托管终端",
-                "RHODES.AUTO // " + Program.VersionTag,
-                true, true, true);
-            mainGrid.Margin = new Thickness(20, 14, 20, 14);
-            mainGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // 0: Header
-            mainGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // 1: Home host
-            mainGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // 2: Footer links
-            mainGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // 3: Advanced drawer
+            mainGrid = CleanChrome.BuildFrame(this, true, null, true, true);
+            mainGrid.Margin = new Thickness(24, 4, 24, 20);
+            mainGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // 0: Main stage
+            mainGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // 1: Advanced drawer
 
-            // Controls created before Build methods
-            wakeCheckBox = Theme.DarkCheckBox("允许休眠/睡眠时唤醒电脑执行");
-            editWakeCheck = Theme.DarkCheckBox("允许唤醒电脑");
-            startManagedButton = new SlabButton("开始托管", "AUTO-DEPLOY", Theme.PrtsCyan);
-            managedRunNowButton = new SlabButton("立即行动", "RUN NOW", Theme.PrtsCyan) { MinWidth = 148 };
-            changeStrategyButton = new TacticalButton("修改策略", 7);
-            loginDoneButton = new SlabButton("我已经到首页了", "PROBE HOME", Theme.PrtsCyan) { MinWidth = 166 };
-            loginCancelButton = new TacticalButton("取消", 7);
-            failurePrimaryButton = new SlabButton("重试", "EXECUTE", Theme.AlertRed) { MinWidth = 148 };
-            failureRetryButton = new TacticalButton("重试", 7);
-            failureExportButton = new TacticalButton("导出诊断包到桌面", 7);
+            // Instantiate interactive tiles
+            managedRunNowTile = new HeroSlabTile("立即运行", "手动触发一轮日常", "TERMINAL", Theme.RhodesBlue, 22.0);
+            managedEditBtn = new SolidTileButton("更改运行方式 ›", TileTone.Silver, true);
+            managedAdvBtn = new SolidTileButton("高级设置与日志 ▾", TileTone.CharcoalAux, true);
+            editLogonBtn = new SolidTileButton("开机后自动运行", TileTone.RhodesBlue);
+            editDailyBtn = new SolidTileButton("每天固定时间", TileTone.CharcoalMain);
+            editWakeCheck = Theme.DarkCheckBox("睡眠时唤醒电脑执行", Theme.TextPrimary);
 
-            // Build sections
-            Grid header = BuildHeader();
-            Grid.SetRow(header, 0);
-            mainGrid.Children.Add(header);
+            startManagedTile = new HeroSlabTile("开始托管", "配置每日计划并立即清一次日常", "START", Theme.RhodesBlue, 22.0);
+            wakeCheckBox = Theme.DarkCheckBox("睡眠唤醒", Brushes.White);
+            unmanagedAdvBtn = new SolidTileButton("高级设置与日志 ▾", TileTone.CharcoalAux, true);
 
-            BuildStateA();
-            BuildStateB();
-            BuildStateC();
-            BuildStateD1Login();
-            BuildStateD2Failure();
+            loginDoneTile = new HeroSlabTile("我已经到首页了", "点击立即检测一次", null, Theme.RhodesBlue, 18.0);
+            loginCancelBtn = new SolidTileButton("取消等待", TileTone.CharcoalAux, true);
 
-            homeHost.Margin = new Thickness(0, 12, 0, 10);
-            homeHost.Children.Add(panelUnmanaged);
-            homeHost.Children.Add(panelRunning);
-            homeHost.Children.Add(panelManaged);
-            homeHost.Children.Add(panelLoginWait);
-            homeHost.Children.Add(panelAttention);
-            Grid.SetRow(homeHost, 1);
-            mainGrid.Children.Add(homeHost);
+            failurePrimaryTile = new HeroSlabTile("重试", null, null, Theme.AlertRed, 19.0);
+            failureRetryBtn = new SolidTileButton("重试", TileTone.Silver, true);
+            failureAdvBtn = new SolidTileButton("高级设置与日志 ▾", TileTone.CharcoalAux, true);
+            failureExportBtn = new SolidTileButton("导出诊断包", TileTone.CharcoalAux, true);
 
-            Grid linksRow = BuildLinksRow();
-            Grid.SetRow(linksRow, 2);
-            mainGrid.Children.Add(linksRow);
+            advancedToggleButtons.Add(managedAdvBtn);
+            advancedToggleButtons.Add(unmanagedAdvBtn);
+            advancedToggleButtons.Add(failureAdvBtn);
+
+            BuildState1Managed();
+            BuildState2Unmanaged();
+            BuildState3Running();
+            BuildState4LoginWait();
+            BuildState5Attention();
+
+            stageHost.Children.Add(panelManaged);
+            stageHost.Children.Add(panelUnmanaged);
+            stageHost.Children.Add(panelRunning);
+            stageHost.Children.Add(panelLoginWait);
+            stageHost.Children.Add(panelAttention);
+            Grid.SetRow(stageHost, 0);
+            mainGrid.Children.Add(stageHost);
 
             BuildAdvancedDrawer();
-            Grid.SetRow(detailsDrawer, 3);
+            Grid.SetRow(detailsDrawer, 1);
             mainGrid.Children.Add(detailsDrawer);
 
             Loaded += OnLoaded;
@@ -219,769 +217,858 @@ namespace MaaAutomatesDailies
             Closed += OnWindowClosed;
         }
 
-        private Grid BuildHeader()
+        private static void SetupSplitColumns(Grid g, double leftStar, double rightStar)
         {
-            var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            left.Children.Add(new Image {
-                Source = Theme.AppWindowIcon,
-                Width = 40, Height = 40,
-                Margin = new Thickness(0, 0, 12, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-
-            var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            var topLine = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            topLine.Children.Add(new TextBlock {
-                Text = Program.ProductDisplayName,
-                Foreground = Theme.TextPrimary,
-                FontFamily = Theme.UiFont,
-                FontSize = 18.5,
-                FontWeight = FontWeights.Bold,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            topLine.Children.Add(new Border {
-                Background = Theme.OriginiumYellow,
-                Padding = new Thickness(5, 1, 5, 1),
-                Margin = new Thickness(8, 2, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock {
-                    Text = "CN-OFFICIAL",
-                    Foreground = Theme.TextDark,
-                    FontFamily = Theme.MonoFont,
-                    FontSize = 9.5,
-                    FontWeight = FontWeights.Bold
-                }
-            });
-            titleStack.Children.Add(topLine);
-            titleStack.Children.Add(new TextBlock {
-                Text = "自动更新 · 自动清日常 · 跑完自动关模拟器",
-                Foreground = Theme.TextSecondary,
-                FontFamily = Theme.UiFont,
-                FontSize = 11.5,
-                Margin = new Thickness(0, 3, 0, 0)
-            });
-            left.Children.Add(titleStack);
-            Grid.SetColumn(left, 0);
-            grid.Children.Add(left);
-
-            // Right security badge plate
-            var secPlate = new Border {
-                Background = Theme.ModulePlate,
-                BorderBrush = Theme.ModuleBorder,
-                BorderThickness = new Thickness(1),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(12, 0, 0, 0)
-            };
-            var secInner = new Grid();
-            secInner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
-            secInner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var bar = new Border { Background = Theme.PrtsCyan };
-            Grid.SetColumn(bar, 0);
-            secInner.Children.Add(bar);
-            var secText = new TextBlock {
-                Text = "◆ 本地运行 · 账号绝不出本机",
-                Foreground = Theme.TextSecondary,
-                FontFamily = Theme.UiFont,
-                FontSize = 11,
-                Margin = new Thickness(9, 6, 10, 6),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(secText, 1);
-            secInner.Children.Add(secText);
-            secPlate.Child = secInner;
-            Grid.SetColumn(secPlate, 1);
-            grid.Children.Add(secPlate);
-
-            return grid;
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(leftStar, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(rightStar, GridUnitType.Star) });
         }
 
-        private void BuildStateA()
+        // ==================== STATE 1: MANAGED (Left 5 : Right 7) ====================
+        private void BuildState1Managed()
         {
-            panelUnmanaged.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(65, GridUnitType.Star) });
-            panelUnmanaged.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
-            panelUnmanaged.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(35, GridUnitType.Star) });
+            SetupSplitColumns(panelManaged, 5, 7);
 
-            // Left: Strategy cards
-            var leftStack = new StackPanel();
-            var secHeader = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-            secHeader.Children.Add(new TextBlock {
-                Text = "▍选择自动执勤策略",
-                Foreground = Theme.TextPrimary,
-                FontFamily = Theme.UiFont,
-                FontSize = 12.5,
-                FontWeight = FontWeights.Bold,
-                HorizontalAlignment = HorizontalAlignment.Left
-            });
-            secHeader.Children.Add(new TextBlock {
-                Text = "+ SCHEDULE PROTOCOL",
-                Foreground = Theme.TextDim,
-                FontFamily = Theme.MonoFont,
-                FontSize = 10,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            leftStack.Children.Add(secHeader);
+            // Left 5: generous negative space + bottom-left editorial anchor
+            var leftGrid = new Grid { Margin = new Thickness(0, 6, 0, 2) };
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            // Card 1: Logon mode
-            logonCard.Chamfer = ChamferCorner.TopRight;
-            logonCard.ChamferSize = 11;
-            logonCard.Cursor = Cursors.Hand;
-            logonCard.Margin = new Thickness(0, 0, 0, 8);
-            var c1Body = new StackPanel { Margin = new Thickness(14, 10, 14, 10) };
-            var c1Top = new Grid();
-            var c1Left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            logonGlyph.Text = "◆ ";
-            logonGlyph.FontSize = 13;
-            logonGlyph.Foreground = Theme.PrtsCyan;
-            c1Left.Children.Add(logonGlyph);
-            c1Left.Children.Add(new TextBlock {
-                Text = "开机后自动运行",
-                Foreground = Theme.TextPrimary,
-                FontFamily = Theme.UiFont,
-                FontSize = 13,
-                FontWeight = FontWeights.Bold,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            c1Left.Children.Add(new Border {
-                Background = Theme.PrtsCyan,
-                Padding = new Thickness(5, 1, 5, 1),
-                Margin = new Thickness(7, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock {
-                    Text = "推荐",
-                    Foreground = Theme.TextDark,
-                    FontFamily = Theme.UiFont,
-                    FontSize = 10,
-                    FontWeight = FontWeights.Bold
-                }
-            });
-            c1Top.Children.Add(c1Left);
-            c1Top.Children.Add(new TextBlock {
-                Text = "LOGON +5M",
-                Foreground = Theme.TextMuted,
-                FontFamily = Theme.MonoFont,
-                FontSize = 10,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            c1Body.Children.Add(c1Top);
-            c1Body.Children.Add(new TextBlock {
-                Text = "电脑开机 5 分钟后自动清日常；长期不关机则每日 12:30 兜底",
-                Foreground = Theme.TextSecondary,
-                FontFamily = Theme.UiFont,
-                FontSize = 11.5,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 5, 0, 0)
-            });
-            logonCard.Content = c1Body;
-            logonCard.MouseLeftButtonUp += delegate {
-                if (!IsIdleControlsEnabled()) return;
-                scheduleMode = "logon";
-                wakeToRun = false;
-                wakeCheckBox.IsChecked = false;
-                SyncStateAStrategyCards();
-            };
-            controlsDuringIdle.Add(logonCard);
-            leftStack.Children.Add(logonCard);
+            var topLeft = new StackPanel();
+            managedDash.Width = 20;
+            managedDash.Height = 2;
+            managedDash.Background = Theme.RhodesBlue;
+            managedDash.HorizontalAlignment = HorizontalAlignment.Left;
+            topLeft.Children.Add(managedDash);
 
-            // Card 2: Daily fixed time
-            dailyCard.Chamfer = ChamferCorner.TopRight;
-            dailyCard.ChamferSize = 11;
-            dailyCard.Cursor = Cursors.Hand;
-            var c2Body = new StackPanel { Margin = new Thickness(14, 10, 14, 10) };
-            var c2Top = new Grid();
-            var c2Left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            dailyGlyph.Text = "◇ ";
-            dailyGlyph.FontSize = 13;
-            dailyGlyph.Foreground = Theme.TextDim;
-            c2Left.Children.Add(dailyGlyph);
-            c2Left.Children.Add(new TextBlock {
-                Text = "每天固定时间",
-                Foreground = Theme.TextPrimary,
-                FontFamily = Theme.UiFont,
-                FontSize = 13,
-                FontWeight = FontWeights.Bold,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            c2Top.Children.Add(c2Left);
-            stateATimePicker.HorizontalAlignment = HorizontalAlignment.Right;
-            stateATimePicker.TimeChanged += delegate {
-                scheduleMode = "daily";
-                SyncStateAStrategyCards();
-            };
-            c2Top.Children.Add(stateATimePicker);
-            c2Body.Children.Add(c2Top);
-            wakeCheckBox.Margin = new Thickness(0, 8, 0, 0);
-            wakeCheckBox.Visibility = Visibility.Collapsed;
-            wakeCheckBox.Checked += delegate { wakeToRun = true; };
-            wakeCheckBox.Unchecked += delegate { wakeToRun = false; };
-            controlsDuringIdle.Add(wakeCheckBox);
-            c2Body.Children.Add(wakeCheckBox);
-            dailyCard.Content = c2Body;
-            dailyCard.MouseLeftButtonUp += delegate {
-                if (!IsIdleControlsEnabled()) return;
-                scheduleMode = "daily";
-                SyncStateAStrategyCards();
-            };
-            controlsDuringIdle.Add(dailyCard);
-            leftStack.Children.Add(dailyCard);
+            managedStampText.Text = "";
+            managedStampText.Foreground = Theme.TextSecondary;
+            managedStampText.FontFamily = Theme.MonoFont;
+            managedStampText.FontSize = 11;
+            managedStampText.Margin = new Thickness(0, 8, 0, 0);
+            topLeft.Children.Add(managedStampText);
+            Grid.SetRow(topLeft, 0);
+            leftGrid.Children.Add(topLeft);
 
-            Grid.SetColumn(leftStack, 0);
-            panelUnmanaged.Children.Add(leftStack);
+            var bottomLeft = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
+            managedHeroTitle.Text = "今日完成";
+            managedHeroTitle.Foreground = Theme.TextPrimary;
+            managedHeroTitle.FontFamily = Theme.UiFont;
+            managedHeroTitle.FontSize = 38;
+            managedHeroTitle.FontWeight = FontWeights.Bold;
+            bottomLeft.Children.Add(managedHeroTitle);
 
-            // Right: Ready module plate + big SlabButton
-            var rightPlate = new ChamferPlate {
-                Chamfer = ChamferCorner.TopRight,
-                ChamferSize = 12,
-                PlateBackground = Theme.ModulePlate,
-                PlateBorderBrush = Theme.ModuleBorder,
-                VerticalAlignment = VerticalAlignment.Stretch
-            };
-            var rightGrid = new Grid { Margin = new Thickness(14, 12, 14, 12) };
-            rightGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            rightGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            managedWarnText.Foreground = Theme.Amber;
+            managedWarnText.FontFamily = Theme.UiFont;
+            managedWarnText.FontSize = 11.5;
+            managedWarnText.TextWrapping = TextWrapping.Wrap;
+            managedWarnText.Margin = new Thickness(0, 4, 0, 0);
+            managedWarnText.Visibility = Visibility.Collapsed;
+            bottomLeft.Children.Add(managedWarnText);
 
-            var readyTag = new TextBlock {
-                Text = "PRTS // READY",
-                Foreground = Theme.PrtsCyan,
-                FontFamily = Theme.MonoFont,
-                FontSize = 10.5,
-                FontWeight = FontWeights.Bold
-            };
-            Grid.SetRow(readyTag, 0);
-            rightGrid.Children.Add(readyTag);
+            managedNextLine1.Foreground = Theme.TextSecondary;
+            managedNextLine1.FontFamily = Theme.UiFont;
+            managedNextLine1.FontSize = 12;
+            managedNextLine1.Margin = new Thickness(0, 10, 0, 0);
+            managedNextLine1.TextWrapping = TextWrapping.Wrap;
+            bottomLeft.Children.Add(managedNextLine1);
 
-            var readyDesc = new TextBlock {
-                Text = "首次启动会自动配置组件与游戏，全程约 30–60 分钟。",
-                Foreground = Theme.TextSecondary,
-                FontFamily = Theme.UiFont,
-                FontSize = 11.5,
-                LineHeight = 18,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 8, 0, 14),
-                VerticalAlignment = VerticalAlignment.Top
-            };
-            Grid.SetRow(readyDesc, 1);
-            rightGrid.Children.Add(readyDesc);
+            managedNextLine2.Foreground = Theme.TextMuted;
+            managedNextLine2.FontFamily = Theme.UiFont;
+            managedNextLine2.FontSize = 11.5;
+            managedNextLine2.Margin = new Thickness(0, 3, 0, 0);
+            managedNextLine2.TextWrapping = TextWrapping.Wrap;
+            bottomLeft.Children.Add(managedNextLine2);
 
-            startManagedButton.Click += async delegate { await Execute("正在准备托管", EnableManaged, true); };
-            controlsDuringIdle.Add(startManagedButton);
-            Grid.SetRow(startManagedButton, 2);
-            rightGrid.Children.Add(startManagedButton);
-
-            rightPlate.Content = rightGrid;
-            Grid.SetColumn(rightPlate, 2);
-            panelUnmanaged.Children.Add(rightPlate);
-
-            SyncStateAStrategyCards();
-        }
-
-        private void SyncStateAStrategyCards()
-        {
-            bool isLogon = String.Equals(scheduleMode, "logon", StringComparison.OrdinalIgnoreCase);
-            logonCard.PlateBackground = isLogon ? Theme.SelectedPlate : Theme.ModulePlate;
-            logonCard.PlateBorderBrush = isLogon ? Theme.PrtsCyan : Theme.ModuleBorder;
-            logonCard.LeftAccentBrush = isLogon ? Theme.PrtsCyan : Brushes.Transparent;
-            logonCard.LeftAccentWidth = isLogon ? 4 : 0;
-            logonGlyph.Text = isLogon ? "◆ " : "◇ ";
-            logonGlyph.Foreground = isLogon ? Theme.PrtsCyan : Theme.TextDim;
-            logonCard.InvalidateVisual();
-
-            dailyCard.PlateBackground = !isLogon ? Theme.SelectedPlate : Theme.ModulePlate;
-            dailyCard.PlateBorderBrush = !isLogon ? Theme.PrtsCyan : Theme.ModuleBorder;
-            dailyCard.LeftAccentBrush = !isLogon ? Theme.PrtsCyan : Brushes.Transparent;
-            dailyCard.LeftAccentWidth = !isLogon ? 4 : 0;
-            dailyGlyph.Text = !isLogon ? "◆ " : "◇ ";
-            dailyGlyph.Foreground = !isLogon ? Theme.PrtsCyan : Theme.TextDim;
-            stateATimePicker.IsEnabled = !isLogon;
-            stateATimePicker.Opacity = !isLogon ? 1.0 : 0.65;
-            wakeCheckBox.Visibility = !isLogon ? Visibility.Visible : Visibility.Collapsed;
-            dailyCard.InvalidateVisual();
-        }
-
-        private void BuildStateB()
-        {
-            var plate = new ChamferPlate {
-                Chamfer = ChamferCorner.TopRight,
-                ChamferSize = 12,
-                PlateBackground = Theme.ModulePlate,
-                PlateBorderBrush = Theme.ModuleBorder
-            };
-            var stack = new StackPanel { Margin = new Thickness(16, 14, 16, 16) };
-
-            // 5-node Originium rhombus roadmap
-            var roadmap = new Grid { Margin = new Thickness(0, 0, 0, 14) };
-            for (int i = 0; i < 5; i++)
-                roadmap.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            roadmap.RowDefinitions.Add(new RowDefinition { Height = new GridLength(24) });
-            roadmap.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-            // Rail segments between centers of columns i and i+1
-            var railGrid = new Grid { VerticalAlignment = VerticalAlignment.Center };
-            for (int i = 0; i < 10; i++)
-                railGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            for (int i = 0; i < 4; i++)
-            {
-                stepSegments[i] = new Border { Height = 2, Background = Theme.ModuleBorder, VerticalAlignment = VerticalAlignment.Center };
-                Grid.SetColumn(stepSegments[i], i * 2 + 1);
-                Grid.SetColumnSpan(stepSegments[i], 2);
-                railGrid.Children.Add(stepSegments[i]);
-            }
-            Grid.SetRow(railGrid, 0);
-            Grid.SetColumnSpan(railGrid, 5);
-            roadmap.Children.Add(railGrid);
-
-            for (int i = 0; i < 5; i++)
-            {
-                stepNodes[i] = new RhombusIndicator(10) { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-                Grid.SetRow(stepNodes[i], 0);
-                Grid.SetColumn(stepNodes[i], i);
-                roadmap.Children.Add(stepNodes[i]);
-
-                stepLabels[i] = new TextBlock {
-                    Text = StepNames[i],
-                    Foreground = Theme.TextMuted,
-                    FontFamily = Theme.UiFont,
-                    FontSize = 11.5,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Margin = new Thickness(0, 4, 0, 0)
-                };
-                Grid.SetRow(stepLabels[i], 1);
-                Grid.SetColumn(stepLabels[i], i);
-                roadmap.Children.Add(stepLabels[i]);
-            }
-            stack.Children.Add(roadmap);
-
-            // Middle inset telemetry box (#121316, left 3px #FFD400 vertical bar)
-            var telemetry = new Border {
-                Background = Theme.InsetBox,
-                BorderBrush = Theme.InsetBorder,
-                BorderThickness = new Thickness(1),
-                Margin = new Thickness(0, 0, 0, 12)
-            };
-            var telOuter = new Grid();
-            telOuter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
-            telOuter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var telBar = new Border { Background = Theme.OriginiumYellow };
-            Grid.SetColumn(telBar, 0);
-            telOuter.Children.Add(telBar);
-
-            var telBody = new Grid { Margin = new Thickness(14, 10, 14, 10) };
-            telBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            telBody.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var telLeft = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            telemetryPhaseTag.Text = StepPhaseTags[0];
-            telemetryPhaseTag.Foreground = Theme.OriginiumYellow;
-            telemetryPhaseTag.FontFamily = Theme.MonoFont;
-            telemetryPhaseTag.FontSize = 10;
-            telemetryPhaseTag.FontWeight = FontWeights.Bold;
-            telemetryDetailText.Text = currentProgressText;
-            telemetryDetailText.Foreground = Theme.TextPrimary;
-            telemetryDetailText.FontFamily = Theme.UiFont;
-            telemetryDetailText.FontSize = 13.5;
-            telemetryDetailText.FontWeight = FontWeights.Bold;
-            telemetryDetailText.TextTrimming = TextTrimming.CharacterEllipsis;
-            telemetryDetailText.Margin = new Thickness(0, 4, 0, 0);
-            telLeft.Children.Add(telemetryPhaseTag);
-            telLeft.Children.Add(telemetryDetailText);
-            Grid.SetColumn(telLeft, 0);
-            telBody.Children.Add(telLeft);
-
-            var telRight = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(12, 0, 0, 0) };
-            telemetryPercentText.Text = "ACTIVE";
-            telemetryPercentText.Foreground = Theme.PrtsCyan;
-            telemetryPercentText.FontFamily = Theme.MonoFont;
-            telemetryPercentText.FontSize = 24;
-            telemetryPercentText.FontWeight = FontWeights.Bold;
-            telemetryPercentText.HorizontalAlignment = HorizontalAlignment.Right;
-            telemetrySubReadout.Text = "";
-            telemetrySubReadout.Foreground = Theme.TextMuted;
-            telemetrySubReadout.FontFamily = Theme.MonoFont;
-            telemetrySubReadout.FontSize = 10.5;
-            telemetrySubReadout.HorizontalAlignment = HorizontalAlignment.Right;
-            telRight.Children.Add(telemetryPercentText);
-            telRight.Children.Add(telemetrySubReadout);
-            Grid.SetColumn(telRight, 1);
-            telBody.Children.Add(telRight);
-
-            Grid.SetColumn(telBody, 1);
-            telOuter.Children.Add(telBody);
-            telemetry.Child = telOuter;
-            stack.Children.Add(telemetry);
-
-            // Bottom laser progress bar
-            stack.Children.Add(laserProgress);
-
-            plate.Content = stack;
-            panelRunning.Children.Add(plate);
-        }
-
-        private void BuildStateC()
-        {
-            // Top status bar
-            managedStatusPlate.Chamfer = ChamferCorner.TopRight;
-            managedStatusPlate.ChamferSize = 12;
-            managedStatusPlate.PlateBackground = Theme.ModulePlate;
-            managedStatusPlate.PlateBorderBrush = Theme.ModuleBorder;
-            managedStatusPlate.LeftAccentBrush = Theme.PrtsCyan;
-            managedStatusPlate.LeftAccentWidth = 4;
-
-            var topGrid = new Grid { Margin = new Thickness(16, 12, 14, 12) };
-            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var leftInfo = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            var statusRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            managedStatusTitle.Foreground = Theme.TextPrimary;
-            managedStatusTitle.FontFamily = Theme.UiFont;
-            managedStatusTitle.FontSize = 15.5;
-            managedStatusTitle.FontWeight = FontWeights.Bold;
-            managedStatusTitle.VerticalAlignment = VerticalAlignment.Center;
-            statusRow.Children.Add(managedStatusTitle);
-
-            managedStatusBadge.Background = Theme.PrtsCyanSoft;
-            managedStatusBadge.BorderBrush = Theme.PrtsCyan;
-            managedStatusBadge.BorderThickness = new Thickness(1);
-            managedStatusBadge.Padding = new Thickness(6, 1, 6, 1);
-            managedStatusBadge.Margin = new Thickness(8, 0, 0, 0);
-            managedStatusBadge.VerticalAlignment = VerticalAlignment.Center;
-            managedStatusBadgeText.Foreground = Theme.PrtsCyan;
-            managedStatusBadgeText.FontFamily = Theme.MonoFont;
-            managedStatusBadgeText.FontSize = 10;
-            managedStatusBadgeText.FontWeight = FontWeights.Bold;
-            managedStatusBadge.Child = managedStatusBadgeText;
-            statusRow.Children.Add(managedStatusBadge);
-            leftInfo.Children.Add(statusRow);
-
-            managedStrategyText.Foreground = Theme.TextSecondary;
-            managedStrategyText.FontFamily = Theme.UiFont;
-            managedStrategyText.FontSize = 11.5;
-            managedStrategyText.Margin = new Thickness(0, 4, 0, 0);
-            leftInfo.Children.Add(managedStrategyText);
-
-            managedNoticeText.Foreground = Theme.PrtsCyan;
+            managedNoticeText.Foreground = Theme.RhodesBlue;
             managedNoticeText.FontFamily = Theme.UiFont;
             managedNoticeText.FontSize = 11.5;
-            managedNoticeText.Margin = new Thickness(0, 3, 0, 0);
+            managedNoticeText.Margin = new Thickness(0, 8, 0, 0);
+            managedNoticeText.TextWrapping = TextWrapping.Wrap;
             managedNoticeText.Visibility = Visibility.Collapsed;
-            leftInfo.Children.Add(managedNoticeText);
+            bottomLeft.Children.Add(managedNoticeText);
 
-            Grid.SetColumn(leftInfo, 0);
-            topGrid.Children.Add(leftInfo);
-
-            var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
-            changeStrategyButton.Margin = new Thickness(0, 0, 10, 0);
-            changeStrategyButton.VerticalAlignment = VerticalAlignment.Center;
-            changeStrategyButton.Click += delegate { ToggleInlineStrategyEditor(); };
-            controlsDuringIdle.Add(changeStrategyButton);
-            rightBtns.Children.Add(changeStrategyButton);
-
-            managedRunNowButton.Click += async delegate { await Execute("正在运行日常", () => RunDailyNow(), true); };
-            controlsDuringIdle.Add(managedRunNowButton);
-            rightBtns.Children.Add(managedRunNowButton);
-            Grid.SetColumn(rightBtns, 1);
-            topGrid.Children.Add(rightBtns);
-
-            managedStatusPlate.Content = topGrid;
-            panelManaged.Children.Add(managedStatusPlate);
-
-            // One-time legacy upgrade prompt banner
-            managedUpgradeBanner.Background = Theme.SelectedPlate;
-            managedUpgradeBanner.BorderBrush = Theme.PrtsCyan;
-            managedUpgradeBanner.BorderThickness = new Thickness(1);
-            managedUpgradeBanner.Padding = new Thickness(12, 7, 12, 7);
-            managedUpgradeBanner.Margin = new Thickness(0, 8, 0, 0);
-            var upgGrid = new Grid();
-            upgGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            upgGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            upgGrid.Children.Add(new TextBlock {
-                Text = "◆ 新版本支持「开机后自动运行（每日 12:30 兜底）」，要切换吗？",
+            // Legacy user one-time upgrade suggestion block (borderless subtle dark tile)
+            managedUpgradeBlock.Background = Theme.CharcoalAux;
+            managedUpgradeBlock.Padding = new Thickness(10, 8, 10, 8);
+            managedUpgradeBlock.Margin = new Thickness(0, 10, 0, 0);
+            var upgStack = new StackPanel();
+            upgStack.Children.Add(new TextBlock {
+                Text = "新版支持开机后自动运行，要切换吗？",
                 Foreground = Theme.TextPrimary,
                 FontFamily = Theme.UiFont,
-                FontSize = 11.5,
-                VerticalAlignment = VerticalAlignment.Center
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap
             });
-            var upgBtns = new StackPanel { Orientation = Orientation.Horizontal };
-            var switchNow = new TacticalButton("立即切换", 5) { Margin = new Thickness(0, 0, 8, 0) };
-            switchNow.Click += async delegate {
+            var upgBtns = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+            var swBtn = new SolidTileButton("切换", TileTone.RhodesBlue) { Margin = new Thickness(0, 0, 6, 0) };
+            swBtn.Click += async delegate {
                 scheduleMode = "logon";
                 wakeToRun = false;
                 logonPromptDismissed = true;
                 legacyFixedTimeConfig = false;
-                managedUpgradeBanner.Visibility = Visibility.Collapsed;
+                managedUpgradeBlock.Visibility = Visibility.Collapsed;
                 bool ok = await Execute("正在切换为开机后自动运行", () => Schedule(), false);
                 if (ok)
                 {
-                    ShowManagedNotice("已生效：开机后自动运行（每日 12:30 兜底）。", Theme.PrtsCyan);
+                    ShowManagedNotice("已切换为开机后自动运行（每日 12:30 兜底）。");
                     await RefreshHistory();
                 }
             };
-            var dismissBtn = new TacticalButton("暂不", 5);
-            dismissBtn.Click += delegate {
+            var disBtn = new SolidTileButton("暂不", TileTone.CharcoalMain);
+            disBtn.Click += delegate {
                 logonPromptDismissed = true;
                 legacyFixedTimeConfig = false;
-                managedUpgradeBanner.Visibility = Visibility.Collapsed;
+                managedUpgradeBlock.Visibility = Visibility.Collapsed;
                 try { SaveConfig(); } catch (Exception) { }
             };
-            controlsDuringIdle.Add(switchNow);
-            controlsDuringIdle.Add(dismissBtn);
-            upgBtns.Children.Add(switchNow);
-            upgBtns.Children.Add(dismissBtn);
-            Grid.SetColumn(upgBtns, 1);
-            upgGrid.Children.Add(upgBtns);
-            managedUpgradeBanner.Child = upgGrid;
-            panelManaged.Children.Add(managedUpgradeBanner);
+            controlsDuringIdle.Add(swBtn);
+            controlsDuringIdle.Add(disBtn);
+            upgBtns.Children.Add(swBtn);
+            upgBtns.Children.Add(disBtn);
+            upgStack.Children.Add(upgBtns);
+            managedUpgradeBlock.Child = upgStack;
+            bottomLeft.Children.Add(managedUpgradeBlock);
 
-            // Inline dark strategy editor
-            managedEditorPanel.Background = Theme.InsetBox;
-            managedEditorPanel.BorderBrush = Theme.PrtsCyan;
-            managedEditorPanel.BorderThickness = new Thickness(1);
-            managedEditorPanel.Padding = new Thickness(12, 10, 12, 10);
-            managedEditorPanel.Margin = new Thickness(0, 8, 0, 0);
-            var edStack = new StackPanel();
-            var edRow1 = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            editLogonToggle.Margin = new Thickness(0, 0, 8, 0);
-            editDailyToggle.Margin = new Thickness(0, 0, 10, 0);
-            editLogonToggle.Click += delegate { editModeIsLogon = true; SyncInlineEditorControls(); };
-            editDailyToggle.Click += delegate { editModeIsLogon = false; SyncInlineEditorControls(); };
-            editWakeCheck.Margin = new Thickness(10, 0, 0, 0);
-            edRow1.Children.Add(editLogonToggle);
-            edRow1.Children.Add(editDailyToggle);
-            edRow1.Children.Add(editTimePicker);
-            edRow1.Children.Add(editWakeCheck);
-            edStack.Children.Add(edRow1);
+            Grid.SetRow(bottomLeft, 2);
+            leftGrid.Children.Add(bottomLeft);
+            Grid.SetColumn(leftGrid, 0);
+            panelManaged.Children.Add(leftGrid);
 
-            var edRow2 = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
-            var cancelEdit = new TacticalButton("取消", 6) { Margin = new Thickness(0, 0, 8, 0) };
-            cancelEdit.Click += delegate { editingTime = false; managedEditorPanel.Visibility = Visibility.Collapsed; };
-            var saveEdit = new SlabButton("确定并生效", "APPLY", Theme.PrtsCyan) { MinWidth = 132 };
-            saveEdit.Click += async delegate {
+            // Right 7: host holding normal 3-tier tiles OR inline strategy editor
+            var rightHost = new Grid();
+
+            // Normal 3-tier tiles (43% / 36% / 21% with 6 DIP gaps)
+            managedRightNormal.RowDefinitions.Add(new RowDefinition { Height = new GridLength(43, GridUnitType.Star) });
+            managedRightNormal.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
+            managedRightNormal.RowDefinitions.Add(new RowDefinition { Height = new GridLength(36, GridUnitType.Star) });
+            managedRightNormal.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
+            managedRightNormal.RowDefinitions.Add(new RowDefinition { Height = new GridLength(21, GridUnitType.Star) });
+
+            managedRunNowTile.Click += async delegate { await Execute("正在运行日常", () => RunDailyNow(), true); };
+            controlsDuringIdle.Add(managedRunNowTile);
+            Grid.SetRow(managedRunNowTile, 0);
+            managedRightNormal.Children.Add(managedRunNowTile);
+
+            // Middle: #282D34 7-day history solid tile
+            var historyTile = new Border {
+                Background = Theme.CharcoalMain,
+                Padding = new Thickness(14, 12, 14, 12),
+                Cursor = Cursors.Hand,
+                Effect = Theme.TileShadow()
+            };
+            historyTile.MouseEnter += delegate { historyTile.Background = Theme.CharcoalHover; };
+            historyTile.MouseLeave += delegate { historyTile.Background = Theme.CharcoalMain; };
+            historyTile.MouseLeftButtonUp += delegate { ShowHistory(); };
+
+            var hLayout = new Grid();
+            hLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            hLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            var hTop = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            hTop.Children.Add(new TextBlock {
+                Text = "近七天记录",
+                Foreground = Theme.TextPrimary,
+                FontFamily = Theme.UiFont,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Left
+            });
+            hTop.Children.Add(new TextBlock {
+                Text = "点击查看明细 ›",
+                Foreground = Theme.TextSecondary,
+                FontFamily = Theme.UiFont,
+                FontSize = 11,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            Grid.SetRow(hTop, 0);
+            hLayout.Children.Add(hTop);
+
+            SetupCheckinStrip(managedCheckinGrid);
+            managedCheckinGrid.VerticalAlignment = VerticalAlignment.Bottom;
+            Grid.SetRow(managedCheckinGrid, 1);
+            hLayout.Children.Add(managedCheckinGrid);
+            historyTile.Child = hLayout;
+            Grid.SetRow(historyTile, 2);
+            managedRightNormal.Children.Add(historyTile);
+
+            // Bottom: 6:6 side-by-side (Silver "更改运行方式 ›" + Charcoal "高级设置与日志 ▾")
+            var bottomRow = new Grid();
+            bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            managedEditBtn.Click += delegate { OpenInlineEditor(); };
+            controlsDuringIdle.Add(managedEditBtn);
+            Grid.SetColumn(managedEditBtn, 0);
+            bottomRow.Children.Add(managedEditBtn);
+
+            managedAdvBtn.Click += async delegate { await ToggleAdvancedDrawer(); };
+            Grid.SetColumn(managedAdvBtn, 2);
+            bottomRow.Children.Add(managedAdvBtn);
+
+            Grid.SetRow(bottomRow, 4);
+            managedRightNormal.Children.Add(bottomRow);
+            rightHost.Children.Add(managedRightNormal);
+
+            // Inline editor replacing right column smoothly when editing
+            managedRightEditor.Background = Theme.CharcoalMain;
+            managedRightEditor.Padding = new Thickness(16, 14, 16, 14);
+            managedRightEditor.Effect = Theme.TileShadow();
+            var edGrid = new Grid();
+            edGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            edGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            edGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            edGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var edTitle = new TextBlock {
+                Text = "更改运行方式",
+                Foreground = Theme.TextPrimary,
+                FontFamily = Theme.UiFont,
+                FontSize = 15,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            Grid.SetRow(edTitle, 0);
+            edGrid.Children.Add(edTitle);
+
+            var modeBtns = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            modeBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            modeBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            modeBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            editLogonBtn.Click += delegate { editModeIsLogon = true; SyncInlineEditor(); };
+            editDailyBtn.Click += delegate { editModeIsLogon = false; SyncInlineEditor(); };
+            Grid.SetColumn(editLogonBtn, 0);
+            Grid.SetColumn(editDailyBtn, 2);
+            modeBtns.Children.Add(editLogonBtn);
+            modeBtns.Children.Add(editDailyBtn);
+            Grid.SetRow(modeBtns, 1);
+            edGrid.Children.Add(modeBtns);
+
+            var edDetail = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
+            var timeRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            timeRow.Children.Add(new TextBlock {
+                Text = "每日运行时间",
+                Foreground = Theme.TextSecondary,
+                FontFamily = Theme.UiFont,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0)
+            });
+            timeRow.Children.Add(editTimePicker);
+            edDetail.Children.Add(timeRow);
+            editWakeCheck.Margin = new Thickness(0, 10, 0, 0);
+            edDetail.Children.Add(editWakeCheck);
+            var logonNote = new TextBlock {
+                Text = "电脑开机 5 分钟后自动运行；如果当天一直未关机，则每日 12:30 兜底运行。",
+                Foreground = Theme.TextSecondary,
+                FontFamily = Theme.UiFont,
+                FontSize = 12,
+                LineHeight = 19,
+                TextWrapping = TextWrapping.Wrap
+            };
+            edDetail.Children.Add(logonNote);
+            edDetail.Tag = new UIElement[] { timeRow, editWakeCheck, logonNote };
+            Grid.SetRow(edDetail, 2);
+            edGrid.Children.Add(edDetail);
+            managedRightEditor.Tag = edDetail;
+
+            var edActions = new Grid { Margin = new Thickness(0, 12, 0, 0) };
+            edActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            edActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            edActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var edCancel = new SolidTileButton("取消", TileTone.CharcoalAux);
+            edCancel.Click += delegate { CloseInlineEditor(); };
+            var edSave = new HeroSlabTile("保存并生效", null, null, Theme.RhodesBlue, 13.5);
+            edSave.Click += async delegate {
                 scheduleMode = editModeIsLogon ? "logon" : "daily";
                 stateATimePicker.TimeString = editTimePicker.TimeString;
                 wakeToRun = !editModeIsLogon && (editWakeCheck.IsChecked == true);
                 wakeCheckBox.IsChecked = wakeToRun;
                 logonPromptDismissed = true;
                 legacyFixedTimeConfig = false;
-                editingTime = false;
-                managedEditorPanel.Visibility = Visibility.Collapsed;
-                SyncStateAStrategyCards();
+                CloseInlineEditor();
+                SyncUnmanagedModeTiles();
                 bool ok = await Execute("正在保存运行方式", () => Schedule(), false);
                 if (ok)
                 {
-                    ShowManagedNotice(
-                        scheduleMode == "logon"
-                            ? "已生效：开机后自动运行（每日 12:30 兜底）。"
-                            : "已生效：每天 " + SelectedDailyTime() + " 自动运行" + (wakeToRun ? "（允许唤醒电脑）。" : "。"),
-                        Theme.PrtsCyan);
+                    ShowManagedNotice(scheduleMode == "logon"
+                        ? "已生效：开机后自动运行（每日 12:30 兜底）。"
+                        : "已生效：每天 " + SelectedDailyTime() + " 自动运行" + (wakeToRun ? "（允许睡眠唤醒）。" : "。"));
                     await RefreshHistory();
                 }
             };
-            edRow2.Children.Add(cancelEdit);
-            edRow2.Children.Add(saveEdit);
-            edStack.Children.Add(edRow2);
-            managedEditorPanel.Child = edStack;
-            panelManaged.Children.Add(managedEditorPanel);
+            Grid.SetColumn(edCancel, 0);
+            Grid.SetColumn(edSave, 2);
+            edActions.Children.Add(edCancel);
+            edActions.Children.Add(edSave);
+            Grid.SetRow(edActions, 3);
+            edGrid.Children.Add(edActions);
 
-            // 7-day tactical check-in matrix
-            var matrixHeader = new Grid { Margin = new Thickness(0, 12, 0, 6) };
-            matrixHeader.Children.Add(new TextBlock {
-                Text = "▍近七日执勤矩阵",
-                Foreground = Theme.TextSecondary,
-                FontFamily = Theme.UiFont,
-                FontSize = 11.5,
-                FontWeight = FontWeights.Bold,
-                HorizontalAlignment = HorizontalAlignment.Left
-            });
-            matrixHeader.Children.Add(new TextBlock {
-                Text = "7-DAY CHECK-IN // CLICK FOR LOG",
-                Foreground = Theme.TextDim,
-                FontFamily = Theme.MonoFont,
-                FontSize = 9.5,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            panelManaged.Children.Add(matrixHeader);
+            managedRightEditor.Child = edGrid;
+            rightHost.Children.Add(managedRightEditor);
 
-            SetupCheckinMatrix(managedCheckin);
-            panelManaged.Children.Add(managedCheckin);
+            Grid.SetColumn(rightHost, 2);
+            panelManaged.Children.Add(rightHost);
         }
 
-        private void ToggleInlineStrategyEditor()
+        private void OpenInlineEditor()
         {
-            editingTime = !editingTime;
-            if (editingTime)
+            editingTime = true;
+            editModeIsLogon = String.Equals(scheduleMode, "logon", StringComparison.OrdinalIgnoreCase);
+            editTimePicker.TimeString = SelectedDailyTime();
+            editWakeCheck.IsChecked = !editModeIsLogon && wakeToRun;
+            SyncInlineEditor();
+            managedRightNormal.Visibility = Visibility.Collapsed;
+            managedRightEditor.Visibility = Visibility.Visible;
+        }
+
+        private void CloseInlineEditor()
+        {
+            editingTime = false;
+            managedRightEditor.Visibility = Visibility.Collapsed;
+            managedRightNormal.Visibility = Visibility.Visible;
+        }
+
+        private void SyncInlineEditor()
+        {
+            editLogonBtn.SetTone(editModeIsLogon ? TileTone.RhodesBlue : TileTone.CharcoalAux);
+            editDailyBtn.SetTone(!editModeIsLogon ? TileTone.RhodesBlue : TileTone.CharcoalAux);
+            var edDetail = managedRightEditor.Tag as StackPanel;
+            if (edDetail != null && edDetail.Tag is UIElement[])
             {
-                editModeIsLogon = String.Equals(scheduleMode, "logon", StringComparison.OrdinalIgnoreCase);
-                editTimePicker.TimeString = SelectedDailyTime();
-                editWakeCheck.IsChecked = !editModeIsLogon && wakeToRun;
-                SyncInlineEditorControls();
+                var els = (UIElement[])edDetail.Tag;
+                els[0].Visibility = !editModeIsLogon ? Visibility.Visible : Visibility.Collapsed;
+                els[1].Visibility = !editModeIsLogon ? Visibility.Visible : Visibility.Collapsed;
+                els[2].Visibility = editModeIsLogon ? Visibility.Visible : Visibility.Collapsed;
             }
-            managedEditorPanel.Visibility = editingTime ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        private void SyncInlineEditorControls()
-        {
-            editLogonToggle.Opacity = editModeIsLogon ? 1.0 : 0.55;
-            editDailyToggle.Opacity = !editModeIsLogon ? 1.0 : 0.55;
-            editTimePicker.Visibility = !editModeIsLogon ? Visibility.Visible : Visibility.Collapsed;
-            editWakeCheck.Visibility = !editModeIsLogon ? Visibility.Visible : Visibility.Collapsed;
             if (editModeIsLogon) editWakeCheck.IsChecked = false;
         }
 
-        private void ShowManagedNotice(string text, Brush color)
+        private void ShowManagedNotice(string text)
         {
             managedNoticeText.Text = text ?? "";
-            managedNoticeText.Foreground = color ?? Theme.PrtsCyan;
             managedNoticeText.Visibility = String.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        private void BuildStateD1Login()
+        // ==================== STATE 2: UNMANAGED (Left 5 : Right 7) ====================
+        private void BuildState2Unmanaged()
         {
-            panelLoginWait.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42, GridUnitType.Star) });
-            panelLoginWait.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
-            panelLoginWait.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(58, GridUnitType.Star) });
+            SetupSplitColumns(panelUnmanaged, 5, 7);
 
-            var blueprint = new ArknightsHomeBlueprint();
-            Grid.SetColumn(blueprint, 0);
-            panelLoginWait.Children.Add(blueprint);
+            // Left 5
+            var leftGrid = new Grid { Margin = new Thickness(0, 6, 0, 2) };
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var rightPlate = new ChamferPlate {
-                Chamfer = ChamferCorner.TopRight,
-                ChamferSize = 12,
-                PlateBackground = Theme.ModulePlate,
-                PlateBorderBrush = Theme.ModuleBorder,
-                LeftAccentBrush = Theme.OriginiumYellow,
-                LeftAccentWidth = 4
-            };
-            var stack = new StackPanel { Margin = new Thickness(16, 12, 14, 12) };
-            stack.Children.Add(new TextBlock {
-                Text = "/// AUTHENTICATION REQUIRED",
-                Foreground = Theme.OriginiumYellow,
-                FontFamily = Theme.MonoFont,
-                FontSize = 10,
-                FontWeight = FontWeights.Bold
-            });
-            stack.Children.Add(new TextBlock {
-                Text = "请在模拟器中登录明日方舟",
+            var dash = new Border { Width = 20, Height = 2, Background = Theme.RhodesBlue, HorizontalAlignment = HorizontalAlignment.Left };
+            Grid.SetRow(dash, 0);
+            leftGrid.Children.Add(dash);
+
+            var bottomLeft = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
+            bottomLeft.Children.Add(new TextBlock {
+                Text = "尚未开启",
                 Foreground = Theme.TextPrimary,
                 FontFamily = Theme.UiFont,
-                FontSize = 15,
-                FontWeight = FontWeights.Bold,
-                Margin = new Thickness(0, 4, 0, 8)
+                FontSize = 38,
+                FontWeight = FontWeights.Bold
             });
+            bottomLeft.Children.Add(new TextBlock {
+                Text = "首次会自动配置模拟器与官服游戏\n全程约需 30–60 分钟",
+                Foreground = Theme.TextSecondary,
+                FontFamily = Theme.UiFont,
+                FontSize = 12,
+                LineHeight = 19,
+                Margin = new Thickness(0, 10, 0, 0),
+                TextWrapping = TextWrapping.Wrap
+            });
+            Grid.SetRow(bottomLeft, 2);
+            leftGrid.Children.Add(bottomLeft);
+            Grid.SetColumn(leftGrid, 0);
+            panelUnmanaged.Children.Add(leftGrid);
 
-            string[] steps = {
-                "01  完成账号登录或安全验证",
-                "02  关掉签到与公告弹窗",
-                "03  停在左侧所示能看到「终端」的首页，程序将自动接管"
+            // Right 7 (44% / 35% / 21% with 6 DIP gaps)
+            var rightGrid = new Grid();
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44, GridUnitType.Star) });
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(35, GridUnitType.Star) });
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(21, GridUnitType.Star) });
+
+            startManagedTile.Click += async delegate { await Execute("正在准备托管", EnableManaged, true); };
+            controlsDuringIdle.Add(startManagedTile);
+            Grid.SetRow(startManagedTile, 0);
+            rightGrid.Children.Add(startManagedTile);
+
+            // Middle: 7:5 asymmetric mode tiles
+            var modeRow = new Grid();
+            modeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(7, GridUnitType.Star) });
+            modeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            modeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5, GridUnitType.Star) });
+
+            // Left tile: Logon mode
+            modeLogonTile.ClipToBounds = true;
+            modeLogonTile.Cursor = Cursors.Hand;
+            modeLogonTile.Effect = Theme.TileShadow();
+            var lRoot = new Grid { ClipToBounds = true };
+            modeLogonWatermark.Text = "AUTO";
+            modeLogonWatermark.FontFamily = Theme.WatermarkFont;
+            modeLogonWatermark.FontSize = 32;
+            modeLogonWatermark.FontWeight = FontWeights.Black;
+            modeLogonWatermark.Foreground = Theme.RhodesWatermark;
+            modeLogonWatermark.HorizontalAlignment = HorizontalAlignment.Right;
+            modeLogonWatermark.VerticalAlignment = VerticalAlignment.Bottom;
+            modeLogonWatermark.Margin = new Thickness(0, 0, -4, -8);
+            modeLogonWatermark.IsHitTestVisible = false;
+            lRoot.Children.Add(modeLogonWatermark);
+
+            var lBody = new Grid { Margin = new Thickness(12, 11, 12, 11) };
+            lBody.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            lBody.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            lBody.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var lTop = new Grid();
+            modeLogonTitle.Text = "开机后自动运行";
+            modeLogonTitle.FontFamily = Theme.UiFont;
+            modeLogonTitle.FontSize = 13.5;
+            modeLogonTitle.FontWeight = FontWeights.Bold;
+            modeLogonTitle.HorizontalAlignment = HorizontalAlignment.Left;
+            modeLogonBadge.Text = "推荐";
+            modeLogonBadge.FontFamily = Theme.UiFont;
+            modeLogonBadge.FontSize = 10.5;
+            modeLogonBadge.FontWeight = FontWeights.SemiBold;
+            modeLogonBadge.HorizontalAlignment = HorizontalAlignment.Right;
+            modeLogonBadge.VerticalAlignment = VerticalAlignment.Center;
+            lTop.Children.Add(modeLogonTitle);
+            lTop.Children.Add(modeLogonBadge);
+            Grid.SetRow(lTop, 0);
+            lBody.Children.Add(lTop);
+
+            modeLogonSub.Text = "开机 5 分钟后 · 12:30 兜底";
+            modeLogonSub.FontFamily = Theme.UiFont;
+            modeLogonSub.FontSize = 11;
+            modeLogonSub.TextWrapping = TextWrapping.Wrap;
+            Grid.SetRow(modeLogonSub, 2);
+            lBody.Children.Add(modeLogonSub);
+            lRoot.Children.Add(lBody);
+            modeLogonTile.Child = lRoot;
+            modeLogonTile.MouseLeftButtonUp += delegate {
+                if (busy || closing) return;
+                scheduleMode = "logon";
+                wakeToRun = false;
+                wakeCheckBox.IsChecked = false;
+                SyncUnmanagedModeTiles();
             };
-            foreach (string s in steps)
+            controlsDuringIdle.Add(modeLogonTile);
+            Grid.SetColumn(modeLogonTile, 0);
+            modeRow.Children.Add(modeLogonTile);
+
+            // Right tile: Daily fixed time
+            modeDailyTile.ClipToBounds = true;
+            modeDailyTile.Cursor = Cursors.Hand;
+            modeDailyTile.Effect = Theme.TileShadow();
+            var dBody = new StackPanel { Margin = new Thickness(12, 10, 12, 10), VerticalAlignment = VerticalAlignment.Center };
+            modeDailyTitle.Text = "每天固定时间";
+            modeDailyTitle.FontFamily = Theme.UiFont;
+            modeDailyTitle.FontSize = 12.5;
+            modeDailyTitle.FontWeight = FontWeights.Bold;
+            modeDailyTitle.Margin = new Thickness(0, 0, 0, 6);
+            dBody.Children.Add(modeDailyTitle);
+            stateATimePicker.HorizontalAlignment = HorizontalAlignment.Left;
+            stateATimePicker.TimeChanged += delegate {
+                scheduleMode = "daily";
+                SyncUnmanagedModeTiles();
+            };
+            dBody.Children.Add(stateATimePicker);
+            wakeCheckBox.Margin = new Thickness(0, 6, 0, 0);
+            wakeCheckBox.Visibility = Visibility.Collapsed;
+            wakeCheckBox.Checked += delegate { wakeToRun = true; };
+            wakeCheckBox.Unchecked += delegate { wakeToRun = false; };
+            controlsDuringIdle.Add(wakeCheckBox);
+            dBody.Children.Add(wakeCheckBox);
+            modeDailyTile.Child = dBody;
+            modeDailyTile.MouseLeftButtonUp += delegate {
+                if (busy || closing) return;
+                scheduleMode = "daily";
+                SyncUnmanagedModeTiles();
+            };
+            controlsDuringIdle.Add(modeDailyTile);
+            Grid.SetColumn(modeDailyTile, 2);
+            modeRow.Children.Add(modeDailyTile);
+
+            Grid.SetRow(modeRow, 2);
+            rightGrid.Children.Add(modeRow);
+
+            // Bottom: 6:6 side-by-side (近七天记录 + 高级设置与日志 ▾)
+            var bottomRow = new Grid();
+            bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var histBtn = new SolidTileButton("近七天记录", TileTone.CharcoalAux, true);
+            histBtn.Click += delegate { ShowHistory(); };
+            Grid.SetColumn(histBtn, 0);
+            bottomRow.Children.Add(histBtn);
+
+            unmanagedAdvBtn.Click += async delegate { await ToggleAdvancedDrawer(); };
+            Grid.SetColumn(unmanagedAdvBtn, 2);
+            bottomRow.Children.Add(unmanagedAdvBtn);
+
+            Grid.SetRow(bottomRow, 4);
+            rightGrid.Children.Add(bottomRow);
+
+            Grid.SetColumn(rightGrid, 2);
+            panelUnmanaged.Children.Add(rightGrid);
+
+            SyncUnmanagedModeTiles();
+        }
+
+        private void SyncUnmanagedModeTiles()
+        {
+            bool isLogon = String.Equals(scheduleMode, "logon", StringComparison.OrdinalIgnoreCase);
+
+            modeLogonTile.Background = isLogon ? Theme.RhodesBlue : Theme.CharcoalMain;
+            modeLogonTitle.Foreground = isLogon ? Brushes.White : Theme.TextPrimary;
+            modeLogonBadge.Foreground = isLogon ? Brushes.White : Theme.RhodesBlue;
+            modeLogonSub.Foreground = isLogon ? Theme.RhodesSubText : Theme.TextSecondary;
+            modeLogonWatermark.Visibility = isLogon ? Visibility.Visible : Visibility.Collapsed;
+
+            modeDailyTile.Background = !isLogon ? Theme.RhodesBlue : Theme.CharcoalMain;
+            modeDailyTitle.Foreground = !isLogon ? Brushes.White : Theme.TextPrimary;
+            stateATimePicker.IsEnabled = !isLogon;
+            stateATimePicker.Opacity = !isLogon ? 1.0 : 0.72;
+            wakeCheckBox.Visibility = !isLogon ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        // ==================== STATE 3: RUNNING (Left 6 : Right 6) ====================
+        private void BuildState3Running()
+        {
+            SetupSplitColumns(panelRunning, 6, 6);
+
+            // Left 6: pulsing blue square + huge monospace percentage + progress bar
+            var leftGrid = new Grid { Margin = new Thickness(0, 6, 0, 2) };
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var topBar = new Grid();
+            var statusRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var pulseDot = new Rectangle { Width = 7, Height = 7, Fill = Theme.RhodesBlue, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            pulseDot.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, 0.25, TimeSpan.FromMilliseconds(750)) {
+                AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever
+            });
+            statusRow.Children.Add(pulseDot);
+            statusRow.Children.Add(new TextBlock {
+                Text = "正在自动运行",
+                Foreground = Theme.TextSecondary,
+                FontFamily = Theme.UiFont,
+                FontSize = 12
+            });
+            topBar.Children.Add(statusRow);
+
+            runningLogToggle.Text = "运行日志 ▾";
+            runningLogToggle.Foreground = Theme.TextMuted;
+            runningLogToggle.FontFamily = Theme.UiFont;
+            runningLogToggle.FontSize = 11;
+            runningLogToggle.HorizontalAlignment = HorizontalAlignment.Right;
+            runningLogToggle.VerticalAlignment = VerticalAlignment.Center;
+            runningLogToggle.Cursor = Cursors.Hand;
+            runningLogToggle.MouseEnter += delegate { runningLogToggle.Foreground = Theme.TextPrimary; };
+            runningLogToggle.MouseLeave += delegate { runningLogToggle.Foreground = Theme.TextMuted; };
+            runningLogToggle.MouseLeftButtonUp += async delegate { await ToggleAdvancedDrawer(); };
+            topBar.Children.Add(runningLogToggle);
+            Grid.SetRow(topBar, 0);
+            leftGrid.Children.Add(topBar);
+
+            var bottomLeft = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
+            var pctRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
+            runningPercentNum.Text = "0";
+            runningPercentNum.Foreground = Theme.TextPrimary;
+            runningPercentNum.FontFamily = Theme.MonoFont;
+            runningPercentNum.FontSize = 64;
+            runningPercentNum.FontWeight = FontWeights.Bold;
+            runningPercentNum.LineHeight = 64;
+            runningPercentSign.Text = "%";
+            runningPercentSign.Foreground = Theme.TextSecondary;
+            runningPercentSign.FontFamily = Theme.MonoFont;
+            runningPercentSign.FontSize = 24;
+            runningPercentSign.FontWeight = FontWeights.Bold;
+            runningPercentSign.VerticalAlignment = VerticalAlignment.Bottom;
+            runningPercentSign.Margin = new Thickness(3, 0, 0, 8);
+            pctRow.Children.Add(runningPercentNum);
+            pctRow.Children.Add(runningPercentSign);
+            bottomLeft.Children.Add(pctRow);
+
+            runningFallbackTitle.Text = "准备组件";
+            runningFallbackTitle.Foreground = Theme.TextPrimary;
+            runningFallbackTitle.FontFamily = Theme.UiFont;
+            runningFallbackTitle.FontSize = 32;
+            runningFallbackTitle.FontWeight = FontWeights.Bold;
+            runningFallbackTitle.Visibility = Visibility.Collapsed;
+            bottomLeft.Children.Add(runningFallbackTitle);
+
+            runningDetailText.Text = currentProgressText;
+            runningDetailText.Foreground = Theme.TextPrimary;
+            runningDetailText.FontFamily = Theme.UiFont;
+            runningDetailText.FontSize = 13;
+            runningDetailText.TextTrimming = TextTrimming.CharacterEllipsis;
+            runningDetailText.Margin = new Thickness(0, 8, 0, 0);
+            bottomLeft.Children.Add(runningDetailText);
+
+            runningSubReadout.Text = "";
+            runningSubReadout.Foreground = Theme.TextSecondary;
+            runningSubReadout.FontFamily = Theme.MonoFont;
+            runningSubReadout.FontSize = 11;
+            runningSubReadout.Margin = new Thickness(0, 3, 0, 12);
+            bottomLeft.Children.Add(runningSubReadout);
+
+            bottomLeft.Children.Add(runningProgress);
+            Grid.SetRow(bottomLeft, 2);
+            leftGrid.Children.Add(bottomLeft);
+            Grid.SetColumn(leftGrid, 0);
+            panelRunning.Children.Add(leftGrid);
+
+            // Right 6: 5 stacked interlocked step tiles (active tile protrudes 12 DIP left)
+            var stepStack = new Grid();
+            for (int i = 0; i < 5; i++)
             {
-                stack.Children.Add(new TextBlock {
-                    Text = s,
-                    Foreground = Theme.TextSecondary,
+                stepStack.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                if (i < 4) stepStack.RowDefinitions.Add(new RowDefinition { Height = new GridLength(5) });
+
+                var tile = new Border {
+                    Background = Theme.CharcoalPendingStep,
+                    Effect = Theme.TileShadow()
+                };
+                var row = new Grid();
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var bar = new Border { Width = 0, Background = Theme.RhodesBlue };
+                Grid.SetColumn(bar, 0);
+                row.Children.Add(bar);
+
+                var labelStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 8, 0) };
+                var idxTxt = new TextBlock {
+                    Text = "0" + (i + 1),
+                    FontFamily = Theme.MonoFont,
+                    FontSize = 11,
+                    Foreground = Theme.TextMuted,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 10, 0)
+                };
+                var nameTxt = new TextBlock {
+                    Text = StepNames[i],
+                    FontFamily = Theme.UiFont,
+                    FontSize = 13,
+                    Foreground = Theme.TextMuted,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                labelStack.Children.Add(idxTxt);
+                labelStack.Children.Add(nameTxt);
+                Grid.SetColumn(labelStack, 1);
+                row.Children.Add(labelStack);
+
+                var stateTxt = new TextBlock {
+                    Text = "",
                     FontFamily = Theme.UiFont,
                     FontSize = 11.5,
-                    Margin = new Thickness(0, 0, 0, 3),
-                    TextWrapping = TextWrapping.Wrap
-                });
-            }
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Theme.RhodesBlue,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 14, 0)
+                };
+                Grid.SetColumn(stateTxt, 2);
+                row.Children.Add(stateTxt);
 
-            // Blinking cyan diamond + live probe status
-            var probeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 10) };
-            var blink = new RhombusIndicator(7) { Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
-            blink.SetState(RhombusState.Active);
-            probeRow.Children.Add(blink);
+                tile.Child = row;
+                Grid.SetRow(tile, i * 2);
+                stepStack.Children.Add(tile);
+
+                stepTiles[i] = tile;
+                stepBars[i] = bar;
+                stepIdxTexts[i] = idxTxt;
+                stepNameTexts[i] = nameTxt;
+                stepStateTexts[i] = stateTxt;
+            }
+            Grid.SetColumn(stepStack, 2);
+            panelRunning.Children.Add(stepStack);
+        }
+
+        // ==================== STATE 4: WAIT LOGIN (Left 5 : Right 7) ====================
+        private void BuildState4LoginWait()
+        {
+            SetupSplitColumns(panelLoginWait, 5, 7);
+
+            // Left 5: clean home preview + pulsing dot & live probe status
+            var leftGrid = new Grid { Margin = new Thickness(0, 4, 0, 2) };
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var preview = new CleanHomePreview();
+            Grid.SetRow(preview, 0);
+            leftGrid.Children.Add(preview);
+
+            var statusRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
+            var dot = new Rectangle { Width = 7, Height = 7, Fill = Theme.RhodesBlue, Margin = new Thickness(0, 4, 8, 0), VerticalAlignment = VerticalAlignment.Top };
+            dot.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, 0.25, TimeSpan.FromMilliseconds(750)) {
+                AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever
+            });
+            statusRow.Children.Add(dot);
             loginWaitStatusText.Text = "正在打开模拟器和游戏…";
-            loginWaitStatusText.Foreground = Theme.PrtsCyan;
+            loginWaitStatusText.Foreground = Theme.TextSecondary;
             loginWaitStatusText.FontFamily = Theme.UiFont;
             loginWaitStatusText.FontSize = 11.5;
             loginWaitStatusText.TextWrapping = TextWrapping.Wrap;
-            loginWaitStatusText.VerticalAlignment = VerticalAlignment.Center;
-            probeRow.Children.Add(loginWaitStatusText);
-            stack.Children.Add(probeRow);
+            loginWaitStatusText.MaxWidth = 210;
+            statusRow.Children.Add(loginWaitStatusText);
+            Grid.SetRow(statusRow, 2);
+            leftGrid.Children.Add(statusRow);
+            Grid.SetColumn(leftGrid, 0);
+            panelLoginWait.Children.Add(leftGrid);
 
-            var btnRow = new StackPanel { Orientation = Orientation.Horizontal };
-            loginDoneButton.Margin = new Thickness(0, 0, 10, 0);
-            loginDoneButton.Click += delegate { TriggerLoginProbe("probe"); };
-            loginCancelButton.VerticalAlignment = VerticalAlignment.Center;
-            loginCancelButton.Click += delegate { TriggerLoginProbe("cancel"); };
-            btnRow.Children.Add(loginDoneButton);
-            btnRow.Children.Add(loginCancelButton);
-            stack.Children.Add(btnRow);
+            // Right 7: instruction block + HeroSlabTile + Cancel
+            var rightGrid = new Grid();
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(46, GridUnitType.Star) });
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(33, GridUnitType.Star) });
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(21, GridUnitType.Star) });
 
-            rightPlate.Content = stack;
-            Grid.SetColumn(rightPlate, 2);
-            panelLoginWait.Children.Add(rightPlate);
+            var guideBlock = new Border {
+                Background = Theme.CharcoalMain,
+                Padding = new Thickness(16, 14, 16, 14),
+                Effect = Theme.TileShadow()
+            };
+            var gStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            gStack.Children.Add(new TextBlock {
+                Text = "请在模拟器中登录明日方舟",
+                Foreground = Theme.TextPrimary,
+                FontFamily = Theme.UiFont,
+                FontSize = 15.5,
+                FontWeight = FontWeights.Bold
+            });
+            gStack.Children.Add(new TextBlock {
+                Text = "在模拟器里完成登录、关掉签到与公告弹窗，停在左侧所示能看到「终端」的游戏首页即可，程序会自动检测并继续运行日常。",
+                Foreground = Theme.TextSecondary,
+                FontFamily = Theme.UiFont,
+                FontSize = 12,
+                LineHeight = 19,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 8, 0, 0)
+            });
+            guideBlock.Child = gStack;
+            Grid.SetRow(guideBlock, 0);
+            rightGrid.Children.Add(guideBlock);
+
+            loginDoneTile.Click += delegate { TriggerLoginProbe("probe"); };
+            Grid.SetRow(loginDoneTile, 2);
+            rightGrid.Children.Add(loginDoneTile);
+
+            loginCancelBtn.Click += delegate { TriggerLoginProbe("cancel"); };
+            Grid.SetRow(loginCancelBtn, 4);
+            rightGrid.Children.Add(loginCancelBtn);
+
+            Grid.SetColumn(rightGrid, 2);
+            panelLoginWait.Children.Add(rightGrid);
         }
 
-        private void BuildStateD2Failure()
+        // ==================== STATE 5: ATTENTION / FAILURE (Left 5 : Right 7) ====================
+        private void BuildState5Attention()
         {
-            var alertCard = new ChamferPlate {
-                Chamfer = ChamferCorner.TopRight,
-                ChamferSize = 12,
-                PlateBackground = Theme.AlertPlate,
-                PlateBorderBrush = Theme.AlertBorder,
-                TopHazardStripe = true
-            };
-            var cardBody = new StackPanel { Margin = new Thickness(16, 16, 16, 14) };
+            SetupSplitColumns(panelAttention, 5, 7);
 
-            var headGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-            headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            // Left 5: red dash + "需要处理" + #E07A7A failure title
+            var leftGrid = new Grid { Margin = new Thickness(0, 6, 0, 2) };
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var alertBadge = new Border {
-                Background = Theme.AlertRed,
-                Padding = new Thickness(8, 3, 8, 3),
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 2, 12, 0),
-                Child = new TextBlock {
-                    Text = "ALERT",
-                    Foreground = Theme.TextDark,
-                    FontFamily = Theme.MonoFont,
-                    FontSize = 11,
-                    FontWeight = FontWeights.Black
-                }
-            };
-            Grid.SetColumn(alertBadge, 0);
-            headGrid.Children.Add(alertBadge);
+            var redDash = new Border { Width = 24, Height = 2, Background = Theme.AlertRed, HorizontalAlignment = HorizontalAlignment.Left };
+            Grid.SetRow(redDash, 0);
+            leftGrid.Children.Add(redDash);
 
-            var textCol = new StackPanel();
-            failureTitleText.Foreground = Theme.AlertTitle;
+            var bottomLeft = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
+            bottomLeft.Children.Add(new TextBlock {
+                Text = "需要处理",
+                Foreground = Theme.TextPrimary,
+                FontFamily = Theme.UiFont,
+                FontSize = 32,
+                FontWeight = FontWeights.Bold
+            });
+            failureTitleText.Foreground = Theme.AlertSoftText;
             failureTitleText.FontFamily = Theme.UiFont;
-            failureTitleText.FontSize = 15;
-            failureTitleText.FontWeight = FontWeights.Bold;
+            failureTitleText.FontSize = 13.5;
+            failureTitleText.FontWeight = FontWeights.SemiBold;
             failureTitleText.TextWrapping = TextWrapping.Wrap;
-            failureAdviceText.Foreground = Theme.AlertBody;
+            failureTitleText.Margin = new Thickness(0, 8, 0, 0);
+            bottomLeft.Children.Add(failureTitleText);
+
+            failureNoticeText.Foreground = Theme.RhodesBlue;
+            failureNoticeText.FontFamily = Theme.UiFont;
+            failureNoticeText.FontSize = 11.5;
+            failureNoticeText.TextWrapping = TextWrapping.Wrap;
+            failureNoticeText.Margin = new Thickness(0, 10, 0, 0);
+            failureNoticeText.Visibility = Visibility.Collapsed;
+            bottomLeft.Children.Add(failureNoticeText);
+
+            Grid.SetRow(bottomLeft, 2);
+            leftGrid.Children.Add(bottomLeft);
+            Grid.SetColumn(leftGrid, 0);
+            panelAttention.Children.Add(leftGrid);
+
+            // Right 7: Advice block (#2B2326) + Hero primary action + 6:6 bottom buttons
+            var rightGrid = new Grid();
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44, GridUnitType.Star) });
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(35, GridUnitType.Star) });
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(21, GridUnitType.Star) });
+
+            var adviceBlock = new Border { Background = Theme.AlertPanelBg, Effect = Theme.TileShadow() };
+            var advGrid = new Grid();
+            advGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
+            advGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var rBar = new Border { Background = Theme.AlertRed };
+            Grid.SetColumn(rBar, 0);
+            advGrid.Children.Add(rBar);
+
+            var advStack = new StackPanel { Margin = new Thickness(14, 12, 14, 12), VerticalAlignment = VerticalAlignment.Center };
+            advStack.Children.Add(new TextBlock {
+                Text = "处理建议",
+                Foreground = Theme.AlertSoftText,
+                FontFamily = Theme.UiFont,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold
+            });
+            failureAdviceText.Foreground = Theme.TextPrimary;
             failureAdviceText.FontFamily = Theme.UiFont;
             failureAdviceText.FontSize = 12.5;
             failureAdviceText.LineHeight = 19;
             failureAdviceText.TextWrapping = TextWrapping.Wrap;
-            failureAdviceText.Margin = new Thickness(0, 4, 0, 0);
-            textCol.Children.Add(failureTitleText);
-            textCol.Children.Add(failureAdviceText);
-            Grid.SetColumn(textCol, 1);
-            headGrid.Children.Add(textCol);
-            cardBody.Children.Add(headGrid);
+            failureAdviceText.Margin = new Thickness(0, 5, 0, 0);
+            advStack.Children.Add(failureAdviceText);
+            Grid.SetColumn(advStack, 1);
+            advGrid.Children.Add(advStack);
+            adviceBlock.Child = advGrid;
+            Grid.SetRow(adviceBlock, 0);
+            rightGrid.Children.Add(adviceBlock);
 
-            var btnGrid = new Grid();
-            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            failurePrimaryTile.Click += async delegate { await OnFailurePrimaryClick(); };
+            controlsDuringIdle.Add(failurePrimaryTile);
+            Grid.SetRow(failurePrimaryTile, 2);
+            rightGrid.Children.Add(failurePrimaryTile);
 
-            var leftBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            failurePrimaryButton.Margin = new Thickness(0, 0, 10, 0);
-            failurePrimaryButton.Click += async delegate { await OnFailurePrimaryClick(); };
-            controlsDuringIdle.Add(failurePrimaryButton);
-            leftBtns.Children.Add(failurePrimaryButton);
+            var bottomRow = new Grid();
+            bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            failureRetryButton.VerticalAlignment = VerticalAlignment.Center;
-            failureRetryButton.Click += async delegate {
+            // Left slot holds either Silver "重试" (open_emulator != Shutdown) or Charcoal "高级设置与日志 ▾"
+            var leftSlot = new Grid();
+            failureRetryBtn.Click += async delegate {
                 sessionFailureStage = null;
                 sessionFailureKind = null;
                 bool isManaged = File.Exists(ConfigPath) && latestStatus != null && latestStatus.schedule_enabled;
@@ -990,89 +1077,96 @@ namespace MaaAutomatesDailies
                 else
                     await Execute("正在准备托管", EnableManaged, true);
             };
-            controlsDuringIdle.Add(failureRetryButton);
-            leftBtns.Children.Add(failureRetryButton);
-            Grid.SetColumn(leftBtns, 0);
-            btnGrid.Children.Add(leftBtns);
+            controlsDuringIdle.Add(failureRetryBtn);
+            failureAdvBtn.Click += async delegate { await ToggleAdvancedDrawer(); };
+            leftSlot.Children.Add(failureRetryBtn);
+            leftSlot.Children.Add(failureAdvBtn);
+            Grid.SetColumn(leftSlot, 0);
+            bottomRow.Children.Add(leftSlot);
 
-            failureExportButton.VerticalAlignment = VerticalAlignment.Center;
-            failureExportButton.Click += async delegate { await ExportDiagnostics(); };
-            controlsDuringIdle.Add(failureExportButton);
-            Grid.SetColumn(failureExportButton, 1);
-            btnGrid.Children.Add(failureExportButton);
-            cardBody.Children.Add(btnGrid);
+            failureExportBtn.Click += async delegate { await ExportDiagnostics(); };
+            controlsDuringIdle.Add(failureExportBtn);
+            Grid.SetColumn(failureExportBtn, 2);
+            bottomRow.Children.Add(failureExportBtn);
 
-            failureNoticeText.Foreground = Theme.PrtsCyan;
-            failureNoticeText.FontFamily = Theme.UiFont;
-            failureNoticeText.FontSize = 11.5;
-            failureNoticeText.Margin = new Thickness(0, 8, 0, 0);
-            failureNoticeText.Visibility = Visibility.Collapsed;
-            cardBody.Children.Add(failureNoticeText);
+            Grid.SetRow(bottomRow, 4);
+            rightGrid.Children.Add(bottomRow);
 
-            alertCard.Content = cardBody;
-            panelAttention.Children.Add(alertCard);
-
-            attentionCheckin.Margin = new Thickness(0, 10, 0, 0);
-            SetupCheckinMatrix(attentionCheckin);
-            panelAttention.Children.Add(attentionCheckin);
+            Grid.SetColumn(rightGrid, 2);
+            panelAttention.Children.Add(rightGrid);
         }
 
-        private Grid BuildLinksRow()
+        // ==================== 7-DAY CHECK-IN STRIP ====================
+        private void SetupCheckinStrip(Grid strip)
         {
-            var row = new Grid { Margin = new Thickness(0, 2, 0, 4) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            historyLinkText.Text = "近七天执勤记录";
-            historyLinkText.Foreground = Theme.TextSecondary;
-            historyLinkText.FontFamily = Theme.UiFont;
-            historyLinkText.FontSize = 11.5;
-            historyLinkText.TextTrimming = TextTrimming.CharacterEllipsis;
-            historyLinkText.Cursor = Cursors.Hand;
-            historyLinkText.MouseEnter += delegate { historyLinkText.Foreground = Theme.PrtsCyan; };
-            historyLinkText.MouseLeave += delegate { historyLinkText.Foreground = Theme.TextSecondary; };
-            historyLinkText.MouseLeftButtonUp += delegate { ShowHistory(); };
-            Grid.SetColumn(historyLinkText, 0);
-            row.Children.Add(historyLinkText);
-
-            advancedToggleText.Text = "高级设置与运行日志 ▾";
-            advancedToggleText.Foreground = Theme.PrtsCyan;
-            advancedToggleText.FontFamily = Theme.UiFont;
-            advancedToggleText.FontSize = 11.5;
-            advancedToggleText.Cursor = Cursors.Hand;
-            advancedToggleText.Margin = new Thickness(12, 0, 0, 0);
-            advancedToggleText.MouseEnter += delegate { advancedToggleText.Foreground = Brushes.White; };
-            advancedToggleText.MouseLeave += delegate { advancedToggleText.Foreground = Theme.PrtsCyan; };
-            advancedToggleText.MouseLeftButtonUp += async delegate {
-                SetAdvanced(!advanced);
-                if (advanced && !busy && !detectionStarted)
-                    await Execute("正在检测软件与模拟器", () => Detect(false), false);
-            };
-            Grid.SetColumn(advancedToggleText, 1);
-            row.Children.Add(advancedToggleText);
-
-            return row;
+            strip.ColumnDefinitions.Clear();
+            strip.Children.Clear();
+            for (int i = 0; i < 7; i++)
+            {
+                strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var col = new StackPanel { Margin = new Thickness(i == 0 ? 0 : 3, 0, i == 6 ? 0 : 3, 0) };
+                col.Children.Add(new Border { Height = 6, Background = Theme.EmptyBar });
+                col.Children.Add(new TextBlock {
+                    Text = "--",
+                    Foreground = Theme.TextMuted,
+                    FontFamily = Theme.MonoFont,
+                    FontSize = 11,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 6, 0, 0)
+                });
+                Grid.SetColumn(col, i);
+                strip.Children.Add(col);
+            }
         }
 
+        private void UpdateCheckinStrip(Grid strip, DayEntry[] days)
+        {
+            if (days == null || days.Length != 7) return;
+            for (int i = 0; i < 7; i++)
+            {
+                var col = strip.Children[i] as StackPanel;
+                if (col == null || col.Children.Count < 2) continue;
+                var bar = (Border)col.Children[0];
+                var lbl = (TextBlock)col.Children[1];
+                var d = days[i];
+                bool isToday = (i == 6);
+
+                string shortDay = isToday ? "今" : ((d.day != null && d.day.Length >= 10) ? d.day.Substring(8, 2) : "--");
+                lbl.Text = shortDay;
+                lbl.Foreground = isToday ? Theme.TextPrimary : Theme.TextMuted;
+                lbl.FontWeight = isToday ? FontWeights.Bold : FontWeights.Normal;
+
+                if (d.status == "done")
+                    bar.Background = isToday ? Theme.HeroSlab : Theme.RhodesBlue;
+                else if (d.status == "done_partial")
+                    bar.Background = Theme.Amber;
+                else if (d.status == "failed" || d.status == "login")
+                    bar.Background = Theme.AlertRed;
+                else
+                    bar.Background = Theme.EmptyBar;
+
+                col.ToolTip = Theme.DarkToolTip(String.IsNullOrEmpty(d.label) ? shortDay : d.label);
+            }
+        }
+
+        // ==================== ADVANCED DRAWER ====================
         private void BuildAdvancedDrawer()
         {
-            detailsDrawer.Margin = new Thickness(0, 8, 0, 0);
-            detailsDrawer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // paths + device
-            detailsDrawer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // action buttons
-            detailsDrawer.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // log box
+            detailsDrawer.Margin = new Thickness(0, 14, 0, 0);
+            detailsDrawer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            detailsDrawer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            detailsDrawer.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             var formPlate = new Border {
-                Background = Theme.ModulePlate,
-                BorderBrush = Theme.ModuleBorder,
-                BorderThickness = new Thickness(1),
+                Background = Theme.CharcoalMain,
                 Padding = new Thickness(12, 10, 12, 10),
-                Margin = new Thickness(0, 0, 0, 8)
+                Margin = new Thickness(0, 0, 0, 6)
             };
             var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(74) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(116) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(82) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(112) });
             for (int r = 0; r < 3; r++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             AddPathRow(grid, 0, "MAA 目录", maaBox, "下载 MAA…", DownloadMaa);
@@ -1090,9 +1184,9 @@ namespace MaaAutomatesDailies
             grid.Children.Add(devLbl);
 
             devicesBox.IsEditable = true;
-            devicesBox.Background = Theme.InsetBox;
+            devicesBox.Background = Theme.InsetDark;
             devicesBox.Foreground = Theme.TextPrimary;
-            devicesBox.BorderBrush = Theme.ModuleBorder;
+            devicesBox.BorderThickness = new Thickness(0);
             devicesBox.Margin = new Thickness(0, 6, 6, 0);
             devicesBox.Height = 28;
             devicesBox.SelectionChanged += delegate {
@@ -1104,14 +1198,14 @@ namespace MaaAutomatesDailies
             Grid.SetColumn(devicesBox, 1);
             grid.Children.Add(devicesBox);
 
-            var detectBtn = new TacticalButton("自动检测", 5) { Margin = new Thickness(0, 6, 6, 0) };
+            var detectBtn = new SolidTileButton("自动检测", TileTone.CharcoalAux) { Margin = new Thickness(0, 6, 6, 0) };
             detectBtn.Click += async delegate { await Execute("正在检测软件与模拟器", () => Detect(true), false); };
             controlsDuringIdle.Add(detectBtn);
             Grid.SetRow(detectBtn, 2);
             Grid.SetColumn(detectBtn, 2);
             grid.Children.Add(detectBtn);
 
-            var saveBtn = new TacticalButton("保存配置", 5) { Margin = new Thickness(0, 6, 0, 0) };
+            var saveBtn = new SolidTileButton("保存配置", TileTone.CharcoalAux) { Margin = new Thickness(0, 6, 0, 0) };
             saveBtn.Click += async delegate {
                 await Execute("正在保存配置", () => { SaveConfig(); return Task.FromResult("配置已保存。"); }, false);
             };
@@ -1124,13 +1218,12 @@ namespace MaaAutomatesDailies
             Grid.SetRow(formPlate, 0);
             detailsDrawer.Children.Add(formPlate);
 
-            // Action row
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-            var runBtn = new TacticalButton("运行日常", 6) { Margin = new Thickness(0, 0, 8, 0) };
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+            var runBtn = new SolidTileButton("运行日常", TileTone.CharcoalAux) { Margin = new Thickness(0, 0, 6, 0) };
             runBtn.Click += async delegate { await Execute("正在运行日常", () => RunDaily(false), true); };
-            var checkBtn = new TacticalButton("检查配置与版本", 6) { Margin = new Thickness(0, 0, 8, 0) };
+            var checkBtn = new SolidTileButton("检查配置与版本", TileTone.CharcoalAux) { Margin = new Thickness(0, 0, 6, 0) };
             checkBtn.Click += async delegate { await Execute("正在检查配置与版本", () => RunDaily(true), false); };
-            var openLogsBtn = new TacticalButton("打开日志目录", 6);
+            var openLogsBtn = new SolidTileButton("打开日志目录", TileTone.CharcoalAux);
             openLogsBtn.Click += delegate { OpenLogDirectory(); };
             controlsDuringIdle.Add(runBtn);
             controlsDuringIdle.Add(checkBtn);
@@ -1140,7 +1233,6 @@ namespace MaaAutomatesDailies
             Grid.SetRow(actions, 1);
             detailsDrawer.Children.Add(actions);
 
-            // Monospace dark log box
             outputBox.FontFamily = Theme.MonoFont;
             outputBox.FontSize = 11.5;
             outputBox.AcceptsReturn = true;
@@ -1173,7 +1265,7 @@ namespace MaaAutomatesDailies
             Grid.SetColumn(box, 1);
             grid.Children.Add(box);
 
-            var browse = new TacticalButton("浏览…", 5) { Margin = new Thickness(0, top, 6, 0) };
+            var browse = new SolidTileButton("浏览…", TileTone.CharcoalAux) { Margin = new Thickness(0, top, 6, 0) };
             browse.Click += async delegate {
                 await Execute("选择目录", async delegate {
                     string picked = FolderPicker.Pick(this, "请选择" + label, box.Text);
@@ -1187,7 +1279,7 @@ namespace MaaAutomatesDailies
             Grid.SetColumn(browse, 2);
             grid.Children.Add(browse);
 
-            var dl = new TacticalButton(downloadLabel, 5) { Margin = new Thickness(0, top, 0, 0) };
+            var dl = new SolidTileButton(downloadLabel, TileTone.CharcoalAux) { Margin = new Thickness(0, top, 0, 0) };
             dl.Click += async delegate { await Execute(downloadLabel, downloadAction, true); };
             controlsDuringIdle.Add(dl);
             Grid.SetRow(dl, row);
@@ -1195,108 +1287,20 @@ namespace MaaAutomatesDailies
             grid.Children.Add(dl);
         }
 
-        private void SetupCheckinMatrix(Grid strip)
+        private async Task ToggleAdvancedDrawer()
         {
-            strip.ColumnDefinitions.Clear();
-            strip.Children.Clear();
-            for (int i = 0; i < 7; i++)
-            {
-                strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                var cell = new ChamferPlate {
-                    Chamfer = ChamferCorner.BottomRight,
-                    ChamferSize = 8,
-                    PlateBackground = Theme.ModulePlate,
-                    PlateBorderBrush = Theme.ModuleBorder,
-                    TopAccentBrush = Theme.ActionSlabDisabled,
-                    TopAccentHeight = 3,
-                    Margin = new Thickness(i == 0 ? 0 : 3, 0, i == 6 ? 0 : 3, 0),
-                    Cursor = Cursors.Hand
-                };
-                var stack = new StackPanel { Margin = new Thickness(4, 8, 4, 7), HorizontalAlignment = HorizontalAlignment.Center };
-                stack.Children.Add(new TextBlock {
-                    Text = "--.--",
-                    Foreground = Theme.TextMuted,
-                    FontFamily = Theme.MonoFont,
-                    FontSize = 10.5,
-                    HorizontalAlignment = HorizontalAlignment.Center
-                });
-                stack.Children.Add(new TextBlock {
-                    Text = "─ 轮休",
-                    Foreground = Theme.TextDim,
-                    FontFamily = Theme.UiFont,
-                    FontSize = 11,
-                    FontWeight = FontWeights.Bold,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Margin = new Thickness(0, 4, 0, 0)
-                });
-                cell.Content = stack;
-                cell.MouseLeftButtonUp += delegate { ShowHistory(); };
-                Grid.SetColumn(cell, i);
-                strip.Children.Add(cell);
-            }
-        }
-
-        private void UpdateCheckinMatrix(Grid strip, DayEntry[] days)
-        {
-            if (days == null || days.Length != 7) return;
-            for (int i = 0; i < 7; i++)
-            {
-                var cell = strip.Children[i] as ChamferPlate;
-                if (cell == null) continue;
-                var stack = cell.Content as StackPanel;
-                if (stack == null || stack.Children.Count < 2) continue;
-                var dateBlock = (TextBlock)stack.Children[0];
-                var statusBlock = (TextBlock)stack.Children[1];
-                var d = days[i];
-                bool isToday = (i == 6);
-
-                string shortDate = isToday ? "今天" : ((d.day != null && d.day.Length >= 10) ? d.day.Substring(5).Replace('-', '.') : "--.--");
-                dateBlock.Text = shortDate;
-                dateBlock.Foreground = isToday ? Theme.TextPrimary : Theme.TextMuted;
-                dateBlock.FontWeight = isToday ? FontWeights.Bold : FontWeights.Normal;
-
-                if (d.status == "done")
-                {
-                    cell.TopAccentBrush = isToday ? Brushes.White : Theme.PrtsCyan;
-                    cell.PlateBackground = Theme.ModulePlate;
-                    cell.PlateBorderBrush = isToday ? Theme.PrtsCyan : Theme.ModuleBorder;
-                    statusBlock.Text = "◆ 完成";
-                    statusBlock.Foreground = Theme.PrtsCyan;
-                }
-                else if (d.status == "done_partial")
-                {
-                    cell.TopAccentBrush = isToday ? Brushes.White : Theme.OriginiumYellow;
-                    cell.PlateBackground = Theme.WarnPlate;
-                    cell.PlateBorderBrush = isToday ? Theme.PrtsCyan : Theme.WarnBorder;
-                    statusBlock.Text = "▲ 跳战";
-                    statusBlock.Foreground = Theme.OriginiumYellow;
-                }
-                else if (d.status == "failed" || d.status == "login")
-                {
-                    cell.TopAccentBrush = isToday ? Brushes.White : Theme.AlertRed;
-                    cell.PlateBackground = Theme.AlertPlate;
-                    cell.PlateBorderBrush = isToday ? Theme.PrtsCyan : Theme.AlertBorder;
-                    statusBlock.Text = "! 未完";
-                    statusBlock.Foreground = Theme.AlertRed;
-                }
-                else
-                {
-                    cell.TopAccentBrush = isToday ? Brushes.White : Theme.ActionSlabDisabled;
-                    cell.PlateBackground = Theme.ModulePlate;
-                    cell.PlateBorderBrush = isToday ? Theme.PrtsCyan : Theme.ModuleBorder;
-                    statusBlock.Text = "─ 轮休";
-                    statusBlock.Foreground = Theme.TextDim;
-                }
-                cell.ToolTip = Theme.DarkToolTip(String.IsNullOrEmpty(d.label) ? shortDate : d.label);
-                cell.InvalidateVisual();
-            }
+            SetAdvanced(!advanced);
+            if (advanced && !busy && !detectionStarted)
+                await Execute("正在检测软件与模拟器", () => Detect(false), false);
         }
 
         private void SetAdvanced(bool expanded)
         {
             advanced = expanded;
             detailsDrawer.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-            advancedToggleText.Text = expanded ? "收起高级设置 ▴" : "高级设置与运行日志 ▾";
+            string btnLabel = expanded ? "收起高级设置 ▴" : "高级设置与日志 ▾";
+            foreach (var b in advancedToggleButtons) b.Text = btnLabel;
+            runningLogToggle.Text = expanded ? "收起日志 ▴" : "运行日志 ▾";
             if (expanded)
             {
                 SizeToContent = SizeToContent.Manual;
@@ -1311,6 +1315,7 @@ namespace MaaAutomatesDailies
             }
         }
 
+        // ==================== LIFECYCLE & STATE REFRESH ====================
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
             ReadConfig();
@@ -1343,11 +1348,6 @@ namespace MaaAutomatesDailies
                 if (input is KeyboardEventArgs || input is MouseButtonEventArgs || input is MouseWheelEventArgs)
                     lastInputUtc = DateTime.UtcNow;
             }
-        }
-
-        private bool IsIdleControlsEnabled()
-        {
-            return !busy && !closing;
         }
 
         private Dictionary<string, StageMessage> LoadMessages()
@@ -1385,9 +1385,9 @@ namespace MaaAutomatesDailies
 
         private void ShowOnlyPanel(UIElement target)
         {
+            panelManaged.Visibility = (target == panelManaged) ? Visibility.Visible : Visibility.Collapsed;
             panelUnmanaged.Visibility = (target == panelUnmanaged) ? Visibility.Visible : Visibility.Collapsed;
             panelRunning.Visibility = (target == panelRunning) ? Visibility.Visible : Visibility.Collapsed;
-            panelManaged.Visibility = (target == panelManaged) ? Visibility.Visible : Visibility.Collapsed;
             panelLoginWait.Visibility = (target == panelLoginWait) ? Visibility.Visible : Visibility.Collapsed;
             panelAttention.Visibility = (target == panelAttention) ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -1408,12 +1408,12 @@ namespace MaaAutomatesDailies
             {
                 if (backgroundRunning && latestStatus.active_run != null)
                     ApplyProgressDict(latestStatus.active_run);
-                RenderStepBar();
+                RenderStepList();
                 ShowOnlyPanel(panelRunning);
                 return;
             }
 
-            // State D-2: Failure Alert Card
+            // State 5: Attention / Failure
             string activeFailureStage = sessionFailureStage;
             string activeFailureKind = sessionFailureKind;
             if (String.IsNullOrEmpty(activeFailureStage) && latestStatus != null && latestStatus.needs_attention)
@@ -1427,163 +1427,156 @@ namespace MaaAutomatesDailies
                 failureTitleText.Text = msg.title;
                 failureAdviceText.Text = msg.advice;
                 failureActionMode = String.IsNullOrEmpty(msg.action) ? "retry" : msg.action;
+
+                bool showSecondaryRetry = false;
                 if (failureActionMode == "open_emulator")
                 {
-                    failurePrimaryButton.TitleText = "打开模拟器";
-                    failurePrimaryButton.SubtitleText = "OPEN EMULATOR";
-                    failurePrimaryButton.SetAccent(Theme.AlertRed);
-                    failureRetryButton.Visibility = String.Equals(activeFailureStage, "Shutdown", StringComparison.OrdinalIgnoreCase)
-                        ? Visibility.Collapsed : Visibility.Visible;
+                    failurePrimaryTile.TitleText = "打开模拟器";
+                    failurePrimaryTile.SetAccent(Theme.AlertRed);
+                    showSecondaryRetry = !String.Equals(activeFailureStage, "Shutdown", StringComparison.OrdinalIgnoreCase);
                 }
                 else if (failureActionMode == "login")
                 {
-                    failurePrimaryButton.TitleText = "去登录";
-                    failurePrimaryButton.SubtitleText = "AUTHENTICATE";
-                    failurePrimaryButton.SetAccent(Theme.PrtsCyan);
-                    failureRetryButton.Visibility = Visibility.Collapsed;
+                    failurePrimaryTile.TitleText = "去登录";
+                    failurePrimaryTile.SetAccent(Theme.RhodesBlue);
                 }
                 else if (failureActionMode == "fix_resolution")
                 {
-                    failurePrimaryButton.TitleText = "帮我改回来";
-                    failurePrimaryButton.SubtitleText = "FIX 1920x1080";
-                    failurePrimaryButton.SetAccent(Theme.PrtsCyan);
-                    failureRetryButton.Visibility = Visibility.Collapsed;
+                    failurePrimaryTile.TitleText = "帮我改回来";
+                    failurePrimaryTile.SetAccent(Theme.RhodesBlue);
                 }
                 else
                 {
-                    failurePrimaryButton.TitleText = "重试";
-                    failurePrimaryButton.SubtitleText = "RETRY OPS";
-                    failurePrimaryButton.SetAccent(Theme.AlertRed);
-                    failureRetryButton.Visibility = Visibility.Collapsed;
+                    failurePrimaryTile.TitleText = "重试";
+                    failurePrimaryTile.SetAccent(Theme.AlertRed);
                 }
 
-                if (latestStatus != null && latestStatus.days != null && File.Exists(ConfigPath))
-                {
-                    attentionCheckin.Visibility = Visibility.Visible;
-                    UpdateCheckinMatrix(attentionCheckin, latestStatus.days);
-                }
-                else
-                {
-                    attentionCheckin.Visibility = Visibility.Collapsed;
-                }
+                failureRetryBtn.Visibility = showSecondaryRetry ? Visibility.Visible : Visibility.Collapsed;
+                failureAdvBtn.Visibility = showSecondaryRetry ? Visibility.Collapsed : Visibility.Visible;
                 ShowOnlyPanel(panelAttention);
                 return;
             }
 
-            // State C: Managed
+            // State 1: Managed
             bool isManaged = File.Exists(ConfigPath) && latestStatus != null && latestStatus.schedule_enabled;
             if (isManaged)
             {
                 bool isLogonMode = String.Equals(latestStatus.schedule_mode, "logon", StringComparison.OrdinalIgnoreCase);
-                string stratDesc = isLogonMode
-                    ? "执勤策略：开机 5 分钟后自动运行（每日 12:30 兜底）"
-                    : "执勤策略：每天 " + (String.IsNullOrEmpty(latestStatus.schedule_time) ? SelectedDailyTime() : latestStatus.schedule_time) +
-                      " 自动运行" + (latestStatus.wake_to_run ? " · 允许唤醒电脑" : "");
-                managedStrategyText.Text = stratDesc;
+                string schedTime = String.IsNullOrEmpty(latestStatus.schedule_time) ? SelectedDailyTime() : latestStatus.schedule_time;
+                string todayShort = (latestStatus.days != null && latestStatus.days.Length == 7 && latestStatus.days[6].day != null && latestStatus.days[6].day.Length >= 10)
+                    ? latestStatus.days[6].day.Substring(5).Replace('-', '/')
+                    : DateTime.Now.ToString("MM/dd", CultureInfo.InvariantCulture);
 
                 if (latestStatus.today_done)
                 {
                     string hhmm = String.IsNullOrEmpty(latestStatus.today_finished_at) ? "" : latestStatus.today_finished_at;
+                    managedHeroTitle.Text = "今日完成";
                     if (!String.IsNullOrEmpty(latestStatus.today_warning))
                     {
-                        managedStatusPlate.LeftAccentBrush = Theme.OriginiumYellow;
-                        managedStatusTitle.Text = "今日日常已完成（作战已跳过）";
-                        managedStatusBadge.Background = Theme.WarnPlate;
-                        managedStatusBadge.BorderBrush = Theme.OriginiumYellow;
-                        managedStatusBadgeText.Foreground = Theme.OriginiumYellow;
-                        managedStatusBadgeText.Text = String.IsNullOrEmpty(hhmm) ? "PARTIAL" : (hhmm + " PARTIAL");
-                        managedStatusBadge.Visibility = Visibility.Visible;
-                        if (managedNoticeText.Visibility != Visibility.Visible)
-                            ShowManagedNotice("⚠ " + latestStatus.today_warning, Theme.OriginiumYellow);
+                        managedDash.Background = Theme.Amber;
+                        managedStampText.Text = String.IsNullOrEmpty(hhmm) ? (todayShort + " · 跳过作战") : (todayShort + " · " + hhmm + " 跳过作战");
+                        managedWarnText.Text = latestStatus.today_warning;
+                        managedWarnText.Visibility = Visibility.Visible;
                     }
                     else
                     {
-                        managedStatusPlate.LeftAccentBrush = Theme.PrtsCyan;
-                        managedStatusTitle.Text = "今日日常已清剿完成";
-                        managedStatusBadge.Background = Theme.PrtsCyanSoft;
-                        managedStatusBadge.BorderBrush = Theme.PrtsCyan;
-                        managedStatusBadgeText.Foreground = Theme.PrtsCyan;
-                        managedStatusBadgeText.Text = String.IsNullOrEmpty(hhmm) ? "DONE" : (hhmm + " DONE");
-                        managedStatusBadge.Visibility = Visibility.Visible;
+                        managedDash.Background = Theme.RhodesBlue;
+                        managedStampText.Text = String.IsNullOrEmpty(hhmm) ? (todayShort + " · 已完成") : (todayShort + " · " + hhmm + " 收尾关机");
+                        managedWarnText.Visibility = Visibility.Collapsed;
                     }
                 }
                 else
                 {
-                    managedStatusPlate.LeftAccentBrush = Theme.PrtsCyan;
-                    if (isLogonMode)
-                    {
-                        managedStatusTitle.Text = "待命执勤 · 开机后自动运行";
-                        managedStatusBadgeText.Text = "STANDBY";
-                    }
-                    else
-                    {
-                        string schedTime = String.IsNullOrEmpty(latestStatus.schedule_time) ? SelectedDailyTime() : latestStatus.schedule_time;
-                        managedStatusTitle.Text = latestStatus.schedule_due == "overdue"
-                            ? "今日计划 " + schedTime + " 尚未执行"
-                            : "待命执勤 · 今日 " + schedTime + " 运行";
-                        managedStatusBadgeText.Text = latestStatus.schedule_due == "overdue" ? "PENDING" : "SCHEDULED";
-                    }
-                    managedStatusBadge.Background = Theme.PrtsCyanSoft;
-                    managedStatusBadge.BorderBrush = Theme.PrtsCyan;
-                    managedStatusBadgeText.Foreground = Theme.PrtsCyan;
-                    managedStatusBadge.Visibility = Visibility.Visible;
+                    managedDash.Background = Theme.TextMuted;
+                    managedHeroTitle.Text = "等待运行";
+                    managedStampText.Text = todayShort + " · 今日尚未运行";
+                    managedWarnText.Visibility = Visibility.Collapsed;
                 }
-                managedStatusPlate.InvalidateVisual();
+
+                if (isLogonMode)
+                {
+                    managedNextLine1.Text = "下次运行：开机 5 分钟后";
+                    managedNextLine2.Text = "不关机则每日 12:30 兜底";
+                }
+                else
+                {
+                    managedNextLine1.Text = "下次运行：每天 " + schedTime;
+                    managedNextLine2.Text = latestStatus.wake_to_run ? "已开启睡眠时唤醒电脑" : "需保持电脑开机与用户登录";
+                }
 
                 bool showUpgrade = !logonPromptDismissed && legacyFixedTimeConfig && !isLogonMode;
-                managedUpgradeBanner.Visibility = showUpgrade ? Visibility.Visible : Visibility.Collapsed;
-                if (latestStatus.days != null) UpdateCheckinMatrix(managedCheckin, latestStatus.days);
-                if (!editingTime) managedEditorPanel.Visibility = Visibility.Collapsed;
+                managedUpgradeBlock.Visibility = showUpgrade ? Visibility.Visible : Visibility.Collapsed;
+                if (latestStatus.days != null) UpdateCheckinStrip(managedCheckinGrid, latestStatus.days);
+                if (!editingTime)
+                {
+                    managedRightEditor.Visibility = Visibility.Collapsed;
+                    managedRightNormal.Visibility = Visibility.Visible;
+                }
                 ShowOnlyPanel(panelManaged);
                 return;
             }
 
-            // State A: Unmanaged
-            SyncStateAStrategyCards();
+            // State 2: Unmanaged
+            SyncUnmanagedModeTiles();
             ShowOnlyPanel(panelUnmanaged);
         }
 
-        private void RenderStepBar()
+        private void RenderStepList()
         {
             int activeIdx = Array.IndexOf(StepKeys, currentStep);
             if (activeIdx < 0) activeIdx = 0;
+
             for (int i = 0; i < 5; i++)
             {
                 if (i < activeIdx)
                 {
-                    stepNodes[i].SetState(RhombusState.Done);
-                    stepLabels[i].Foreground = Theme.PrtsCyan;
-                    stepLabels[i].FontWeight = FontWeights.Normal;
+                    stepTiles[i].Background = Theme.CharcoalDoneStep;
+                    stepTiles[i].Margin = new Thickness(0);
+                    stepBars[i].Width = 3;
+                    stepIdxTexts[i].Foreground = Theme.TextSecondary;
+                    stepNameTexts[i].Foreground = Theme.TextPrimary;
+                    stepNameTexts[i].FontWeight = FontWeights.Normal;
+                    stepStateTexts[i].Text = "✓";
+                    stepStateTexts[i].Foreground = Theme.RhodesBlue;
                 }
                 else if (i == activeIdx)
                 {
-                    stepNodes[i].SetState(RhombusState.Active);
-                    stepLabels[i].Foreground = Theme.OriginiumYellow;
-                    stepLabels[i].FontWeight = FontWeights.Bold;
+                    stepTiles[i].Background = Theme.HeroSlab;
+                    stepTiles[i].Margin = new Thickness(-12, 0, 0, 0);
+                    stepBars[i].Width = 4;
+                    stepIdxTexts[i].Foreground = Theme.HeroSecondaryText;
+                    stepNameTexts[i].Foreground = Theme.HeroPrimaryText;
+                    stepNameTexts[i].FontWeight = FontWeights.Bold;
+                    stepStateTexts[i].Text = "进行中";
+                    stepStateTexts[i].Foreground = Theme.RhodesBlue;
                 }
                 else
                 {
-                    stepNodes[i].SetState(RhombusState.Pending);
-                    stepLabels[i].Foreground = Theme.TextMuted;
-                    stepLabels[i].FontWeight = FontWeights.Normal;
+                    stepTiles[i].Background = Theme.CharcoalPendingStep;
+                    stepTiles[i].Margin = new Thickness(0);
+                    stepBars[i].Width = 0;
+                    stepIdxTexts[i].Foreground = Theme.TextMuted;
+                    stepNameTexts[i].Foreground = Theme.TextMuted;
+                    stepNameTexts[i].FontWeight = FontWeights.Normal;
+                    stepStateTexts[i].Text = "";
                 }
             }
-            for (int i = 0; i < 4; i++)
-            {
-                stepSegments[i].Background = (i < activeIdx) ? Theme.PrtsCyan : Theme.ModuleBorder;
-            }
-            telemetryPhaseTag.Text = StepPhaseTags[activeIdx];
-            telemetryDetailText.Text = currentProgressText;
-            telemetrySubReadout.Text = currentSubReadout;
+
+            runningDetailText.Text = currentProgressText;
+            runningSubReadout.Text = currentSubReadout;
             if (currentProgressPercent >= 0)
             {
-                telemetryPercentText.Text = currentProgressPercent.ToString(CultureInfo.InvariantCulture) + "%";
-                laserProgress.SetProgress(currentProgressPercent);
+                runningPercentNum.Text = currentProgressPercent.ToString(CultureInfo.InvariantCulture);
+                ((FrameworkElement)runningPercentNum.Parent).Visibility = Visibility.Visible;
+                runningFallbackTitle.Visibility = Visibility.Collapsed;
+                runningProgress.SetProgress(currentProgressPercent);
             }
             else
             {
-                telemetryPercentText.Text = "ACTIVE";
-                laserProgress.SetProgress(-1);
+                ((FrameworkElement)runningPercentNum.Parent).Visibility = Visibility.Collapsed;
+                runningFallbackTitle.Text = StepNames[activeIdx];
+                runningFallbackTitle.Visibility = Visibility.Visible;
+                runningProgress.SetProgress(-1);
             }
         }
 
@@ -1593,7 +1586,7 @@ namespace MaaAutomatesDailies
             currentProgressText = label ?? "";
             currentProgressPercent = percent;
             currentSubReadout = subReadout ?? "";
-            if (!closing) RenderStepBar();
+            if (!closing) RenderStepList();
         }
 
         private void ApplyProgressDict(Dictionary<string, object> data)
@@ -1621,9 +1614,9 @@ namespace MaaAutomatesDailies
                     }
                     else if (phase == "waiting")
                     {
-                        loginWaitStatusText.Foreground = Theme.PrtsCyan;
-                        loginWaitStatusText.Text = "正在自动检测游戏首页，检测到后会自动继续…";
-                        loginDoneButton.IsEnabled = true;
+                        loginWaitStatusText.Foreground = Theme.RhodesBlue;
+                        loginWaitStatusText.Text = "正在自动检测游戏首页，进入后会自动继续…";
+                        loginDoneTile.IsEnabled = true;
                     }
                     return;
                 }
@@ -1634,14 +1627,14 @@ namespace MaaAutomatesDailies
                     bool manual = data.TryGetValue("manual", out manualObj) && Convert.ToBoolean(manualObj, CultureInfo.InvariantCulture);
                     if (matched)
                     {
-                        loginWaitStatusText.Foreground = Theme.PrtsCyan;
+                        loginWaitStatusText.Foreground = Theme.RhodesBlue;
                         loginWaitStatusText.Text = "已检测到游戏首页，正在二次确认…";
                     }
                     else if (manual)
                     {
-                        loginWaitStatusText.Foreground = Theme.AlertRed;
-                        loginWaitStatusText.Text = "还没有识别到游戏首页，请确认已关掉公告且为日间主题。";
-                        loginDoneButton.IsEnabled = true;
+                        loginWaitStatusText.Foreground = Theme.AlertSoftText;
+                        loginWaitStatusText.Text = "还没有识别到游戏首页，请确认已关掉公告且为浅色首页主题。";
+                        loginDoneTile.IsEnabled = true;
                     }
                     return;
                 }
@@ -1689,7 +1682,7 @@ namespace MaaAutomatesDailies
                 int cnt = Convert.ToInt32(cntObj, CultureInfo.InvariantCulture);
                 if (cnt > 0)
                 {
-                    sub = "TASK " + idx + " / " + cnt;
+                    sub = "第 " + idx + " / " + cnt + " 项";
                     percent = (int)Math.Min(100, Math.Round(idx * 100.0 / cnt));
                 }
             }
@@ -1716,14 +1709,14 @@ namespace MaaAutomatesDailies
                 File.WriteAllText(loginProbeFile, command, new UTF8Encoding(false));
                 if (command == "probe")
                 {
-                    loginDoneButton.IsEnabled = false;
+                    loginDoneTile.IsEnabled = false;
                     loginWaitStatusText.Foreground = Theme.TextSecondary;
                     loginWaitStatusText.Text = "正在立即检测游戏首页…";
                 }
                 else
                 {
-                    loginDoneButton.IsEnabled = false;
-                    loginCancelButton.IsEnabled = false;
+                    loginDoneTile.IsEnabled = false;
+                    loginCancelBtn.IsEnabled = false;
                     loginWaitStatusText.Foreground = Theme.TextSecondary;
                     loginWaitStatusText.Text = "正在取消等待…";
                 }
@@ -1734,13 +1727,13 @@ namespace MaaAutomatesDailies
         private void ShowFailureNotice(string text, Brush color)
         {
             failureNoticeText.Text = text ?? "";
-            failureNoticeText.Foreground = color ?? Theme.PrtsCyan;
+            failureNoticeText.Foreground = color ?? Theme.RhodesBlue;
             failureNoticeText.Visibility = String.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private async Task OnFailurePrimaryClick()
         {
-            ShowFailureNotice("", Theme.PrtsCyan);
+            ShowFailureNotice("", Theme.RhodesBlue);
             if (failureActionMode == "open_emulator")
             {
                 await OpenEmulatorWindow();
@@ -1773,7 +1766,7 @@ namespace MaaAutomatesDailies
                 int? idx = CurrentIndex() ?? chosenInstance;
                 if (!idx.HasValue)
                 {
-                    ShowFailureNotice("未找到已选模拟器，请先在高级设置确认。", Theme.OriginiumYellow);
+                    ShowFailureNotice("未找到已选模拟器，请先在高级设置确认。", Theme.Amber);
                     return;
                 }
                 string cli = System.IO.Path.Combine(dir, "mumu-cli.exe");
@@ -1787,12 +1780,12 @@ namespace MaaAutomatesDailies
                         UseShellExecute = false, CreateNoWindow = true
                     })) { if (p != null) p.WaitForExit(10000); }
                 });
-                ShowFailureNotice("已尝试打开模拟器窗口。", Theme.PrtsCyan);
+                ShowFailureNotice("已尝试打开模拟器窗口。", Theme.RhodesBlue);
             }
             catch (Exception ex)
             {
                 Append("打开模拟器失败：" + ex.Message);
-                ShowFailureNotice("未能自动打开模拟器，请手动启动。", Theme.AlertRed);
+                ShowFailureNotice("未能自动打开模拟器，请手动启动。", Theme.AlertSoftText);
             }
         }
 
@@ -1821,14 +1814,14 @@ namespace MaaAutomatesDailies
                 var reply = json.Deserialize<DiagnosticsReply>(stdout);
                 if (reply == null || !String.IsNullOrEmpty(reply.error) || String.IsNullOrEmpty(reply.path))
                     throw new IOException("导出诊断包失败");
-                ShowFailureNotice("诊断包已保存到桌面。", Theme.PrtsCyan);
+                ShowFailureNotice("诊断包已保存到桌面。", Theme.RhodesBlue);
                 try { Process.Start(new ProcessStartInfo("explorer.exe", "/select," + Quote(reply.path)) { UseShellExecute = true }); }
                 catch (Exception) { }
             }
             catch (Exception ex)
             {
                 Append("导出诊断包失败：" + ex.Message);
-                ShowFailureNotice("诊断包导出失败，请稍后重试。", Theme.AlertRed);
+                ShowFailureNotice("诊断包导出失败，请稍后重试。", Theme.AlertSoftText);
             }
         }
 
@@ -1894,12 +1887,10 @@ namespace MaaAutomatesDailies
                 }
                 if (!index.HasValue || String.IsNullOrEmpty(parsed.summary))
                 {
-                    historyLinkText.Text = "近七天执勤记录";
                     historyReport = "完成托管配置后即可查看近七天记录。";
                 }
                 else
                 {
-                    historyLinkText.Text = "近七天记录  ·  " + parsed.summary;
                     var matchedDev = devicesBox.Items.Cast<Device>().FirstOrDefault(d => d.index == index.Value);
                     string emuHeader = (matchedDev != null && !String.IsNullOrWhiteSpace(matchedDev.name))
                         ? matchedDev.name
@@ -2102,7 +2093,7 @@ namespace MaaAutomatesDailies
                 wakeToRun = cfg.wake_to_run;
                 logonPromptDismissed = cfg.logon_prompt_dismissed;
                 wakeCheckBox.IsChecked = wakeToRun;
-                SyncStateAStrategyCards();
+                SyncUnmanagedModeTiles();
             }
             catch (Exception ex) { Append("本机配置读取失败：" + ex.Message); }
         }
@@ -2340,8 +2331,8 @@ namespace MaaAutomatesDailies
             loginProbeFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mad-login-" + Guid.NewGuid().ToString("N") + ".sig");
             loginWaitStatusText.Foreground = Theme.TextSecondary;
             loginWaitStatusText.Text = "正在打开模拟器和游戏…";
-            loginDoneButton.IsEnabled = false;
-            loginCancelButton.IsEnabled = true;
+            loginDoneTile.IsEnabled = false;
+            loginCancelBtn.IsEnabled = true;
             RefreshHomeView();
             try
             {
@@ -2429,7 +2420,7 @@ namespace MaaAutomatesDailies
                 "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) }, false, time, modeArg, wakeArg);
             return modeArg == "Logon"
                 ? "定时任务已设为开机后自动运行（每日 12:30 兜底）。"
-                : "定时任务已设为每日 " + time + (wakeArg ? "（允许唤醒电脑）。" : "。");
+                : "定时任务已设为每日 " + time + (wakeArg ? "（允许睡眠唤醒）。" : "。");
         }
 
         private string[] PythonArgs(string module, params string[] args)
@@ -2568,8 +2559,8 @@ namespace MaaAutomatesDailies
             busy = true;
             lastErrorStage = null;
             lastErrorKind = null;
-            ShowFailureNotice("", Theme.PrtsCyan);
-            ShowManagedNotice("", Theme.PrtsCyan);
+            ShowFailureNotice("", Theme.RhodesBlue);
+            ShowManagedNotice("");
             foreach (var control in controlsDuringIdle) control.IsEnabled = false;
             if (showProgressView)
             {
@@ -2667,71 +2658,82 @@ namespace MaaAutomatesDailies
             }
         }
 
-        // Off-screen layout & RenderTargetBitmap smoke test for all WPF states & dialogs
+        // Off-screen layout (Measure with PositiveInfinity for SizeToContent=Height) & RenderTargetBitmap smoke test
         internal static int RunOffscreenSmokeTest()
         {
             var win = new LauncherWindow(false);
             var sampleDays = new[] {
-                new DayEntry { day = "2026-11-29", status = "empty", label = "无记录" },
+                new DayEntry { day = "2026-11-29", status = "empty", label = "未运行" },
                 new DayEntry { day = "2026-11-30", status = "done", finished_at = "12:35", label = "已完成" },
                 new DayEntry { day = "2026-12-01", status = "done", finished_at = "12:38", label = "已完成" },
-                new DayEntry { day = "2026-12-02", status = "done_partial", finished_at = "12:40", warning = "1-7 尚未解锁或还不能代理指挥，今天跳过了作战", label = "跳战" },
+                new DayEntry { day = "2026-12-02", status = "done_partial", finished_at = "12:40", warning = "1-7 尚未解锁或还不能代理指挥，今天跳过了作战", label = "跳过作战" },
                 new DayEntry { day = "2026-12-03", status = "failed", label = "未完成" },
                 new DayEntry { day = "2026-12-04", status = "done", finished_at = "12:41", label = "已完成" },
-                new DayEntry { day = "2026-12-05", status = "done", finished_at = "12:42", label = "今天已完成" }
+                new DayEntry { day = "2026-12-05", status = "done", finished_at = "12:42", label = "今日完成" }
             };
 
             Action<string> renderState = delegate(string tag) {
                 var rootEl = (FrameworkElement)win.Content;
-                rootEl.Measure(new Size(668, 800));
-                double h = Math.Max(200, rootEl.DesiredSize.Height);
-                rootEl.Arrange(new Rect(0, 0, 668, h));
+                rootEl.Measure(new Size(660, double.PositiveInfinity));
+                double h = rootEl.DesiredSize.Height;
+                if (double.IsNaN(h) || double.IsInfinity(h) || h < 200)
+                    throw new InvalidOperationException("Invalid measured height " + h + " for " + tag);
+                rootEl.Arrange(new Rect(0, 0, 660, h));
                 rootEl.UpdateLayout();
-                var bmp = new RenderTargetBitmap(668, (int)Math.Ceiling(h), 96, 96, PixelFormats.Pbgra32);
+                var bmp = new RenderTargetBitmap(660, (int)Math.Ceiling(h), 96, 96, PixelFormats.Pbgra32);
                 bmp.Render(rootEl);
                 if (bmp.PixelWidth <= 0 || bmp.PixelHeight <= 0)
                     throw new InvalidOperationException("Zero bitmap for " + tag);
             };
 
-            // State A
-            win.ShowOnlyPanel(win.panelUnmanaged);
-            renderState("StateA");
+            // State 1: Managed (normal & inline editor)
+            win.UpdateCheckinStrip(win.managedCheckinGrid, sampleDays);
+            win.managedHeroTitle.Text = "今日完成";
+            win.managedStampText.Text = "12/05 · 12:42 收尾关机";
+            win.managedNextLine1.Text = "下次运行：开机 5 分钟后";
+            win.managedNextLine2.Text = "不关机则每日 12:30 兜底";
+            win.ShowOnlyPanel(win.panelManaged);
+            renderState("State1-Managed");
+            win.OpenInlineEditor();
+            renderState("State1-ManagedEditor");
+            win.CloseInlineEditor();
 
-            // State B
+            // State 2: Unmanaged (logon & daily)
+            win.scheduleMode = "logon";
+            win.SyncUnmanagedModeTiles();
+            win.ShowOnlyPanel(win.panelUnmanaged);
+            renderState("State2-UnmanagedLogon");
+            win.scheduleMode = "daily";
+            win.SyncUnmanagedModeTiles();
+            renderState("State2-UnmanagedDaily");
+
+            // State 3: Running (determinate & indeterminate)
             win.SetProgress("game", "正在下载游戏客户端", 63, "1134 / 1800 MB");
             win.ShowOnlyPanel(win.panelRunning);
-            renderState("StateB-Determinate");
+            renderState("State3-RunningDeterminate");
             win.SetProgress("daily", "正在执行日常：基建", -1, "");
-            renderState("StateB-Indeterminate");
+            renderState("State3-RunningIndeterminate");
 
-            // State C
-            win.UpdateCheckinMatrix(win.managedCheckin, sampleDays);
-            win.managedStatusTitle.Text = "今日日常已清剿完成";
-            win.managedStatusBadgeText.Text = "12:42 DONE";
-            win.managedStrategyText.Text = "执勤策略：开机 5 分钟后自动运行（每日 12:30 兜底）";
-            win.ShowOnlyPanel(win.panelManaged);
-            renderState("StateC");
-
-            // State D-1
+            // State 4: Wait Login
             win.ShowOnlyPanel(win.panelLoginWait);
-            renderState("StateD1-Login");
+            renderState("State4-WaitLogin");
 
-            // State D-2
+            // State 5: Attention
             win.failureTitleText.Text = "无法启动或连接模拟器";
             win.failureAdviceText.Text = "模拟器未能正常开机或连接。请先打开模拟器确认能正常启动，再重试。";
             win.ShowOnlyPanel(win.panelAttention);
-            renderState("StateD2-Failure");
+            renderState("State5-Attention");
 
             // Advanced Drawer Expanded
             win.detailsDrawer.Visibility = Visibility.Visible;
             renderState("AdvancedExpanded");
             win.detailsDrawer.Visibility = Visibility.Collapsed;
 
-            // Dialogs offscreen construction & layout
-            var dlg = new TacticalDialog("测试确认", "是否调整模拟器分辨率？", "CONFIRM", Theme.OriginiumYellow, "现在修改", "取消");
+            // Dialogs offscreen construction & PositiveInfinity layout
+            var dlg = new TacticalDialog("调整模拟器分辨率", "是否将模拟器分辨率调整为 1920×1080？", false, "现在修改", "取消");
             var dlgEl = (FrameworkElement)dlg.Content;
-            dlgEl.Measure(new Size(460, 400));
-            dlgEl.Arrange(new Rect(0, 0, 460, Math.Max(150, dlgEl.DesiredSize.Height)));
+            dlgEl.Measure(new Size(440, double.PositiveInfinity));
+            dlgEl.Arrange(new Rect(0, 0, 440, Math.Max(140, dlgEl.DesiredSize.Height)));
             dlgEl.UpdateLayout();
 
             var picker = new EmulatorPickerDialog(null, new[] {
@@ -2739,14 +2741,14 @@ namespace MaaAutomatesDailies
                 new Device { index = 1, name = "小号模拟器", running = false, has_arknights = null }
             }, false, null);
             var pickEl = (FrameworkElement)picker.Content;
-            pickEl.Measure(new Size(540, 500));
-            pickEl.Arrange(new Rect(0, 0, 540, Math.Max(220, pickEl.DesiredSize.Height)));
+            pickEl.Measure(new Size(520, double.PositiveInfinity));
+            pickEl.Arrange(new Rect(0, 0, 520, Math.Max(220, pickEl.DesiredSize.Height)));
             pickEl.UpdateLayout();
 
             var hist = new HistoryWindow(null, "2026-12-05  12:42:00 已完成日常");
             var histEl = (FrameworkElement)hist.Content;
-            histEl.Measure(new Size(680, 490));
-            histEl.Arrange(new Rect(0, 0, 680, 490));
+            histEl.Measure(new Size(660, 480));
+            histEl.Arrange(new Rect(0, 0, 660, 480));
             histEl.UpdateLayout();
 
             return 0;

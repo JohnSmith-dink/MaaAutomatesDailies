@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
@@ -9,7 +8,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using System.Windows.Shell;
 
@@ -106,13 +104,13 @@ namespace MaaAutomatesDailies
         }
     }
 
-    // Shared dark WindowChrome frame builder
-    internal static class TacticalChrome
+    // Shared borderless dark WindowChrome frame (Composition D: no bottom titlebar divider, no grid, no watermark)
+    internal static class CleanChrome
     {
-        internal static Grid BuildFrame(Window win, string barTitle, string subTag, bool canMinimize, bool canResize, bool showWatermark)
+        internal static Grid BuildFrame(Window win, bool isMainWindow, string dialogTitle, bool canMinimize, bool canResize)
         {
             win.WindowStyle = WindowStyle.None;
-            win.Background = Theme.ChassisDark;
+            win.Background = isMainWindow ? (Brush)Theme.WindowBgGradient : Theme.DialogDarkBg;
             win.Foreground = Theme.TextPrimary;
             win.FontFamily = Theme.UiFont;
             win.Icon = Theme.AppWindowIcon;
@@ -120,8 +118,9 @@ namespace MaaAutomatesDailies
             win.SnapsToDevicePixels = true;
             TextOptions.SetTextFormattingMode(win, TextFormattingMode.Ideal);
 
+            double barHeight = isMainWindow ? 36.0 : 34.0;
             var chrome = new WindowChrome {
-                CaptionHeight = 32,
+                CaptionHeight = barHeight,
                 CornerRadius = new CornerRadius(0),
                 GlassFrameThickness = new Thickness(0),
                 ResizeBorderThickness = canResize ? new Thickness(6) : new Thickness(0),
@@ -129,54 +128,89 @@ namespace MaaAutomatesDailies
             };
             WindowChrome.SetWindowChrome(win, chrome);
 
+            // Outer 1px #2D323A boundary to distinguish from dark desktop wallpaper
             var outerBorder = new Border {
-                BorderBrush = Theme.TitleBarBorder,
+                BorderBrush = Theme.WindowOuterBorder,
                 BorderThickness = new Thickness(1),
-                Background = Theme.ChassisDark
+                Background = isMainWindow ? (Brush)Theme.WindowBgGradient : Theme.DialogDarkBg,
+                ClipToBounds = true
             };
+
+            var canvasLayer = new Grid { ClipToBounds = true };
+
+            if (isMainWindow)
+            {
+                // Subtle 1px diagonal shimmer line around 44% width + light bottom vignette
+                var shimmerHost = new Canvas { IsHitTestVisible = false };
+                var shimmerLine = new Line {
+                    Stroke = Theme.DiagonalShimmer,
+                    StrokeThickness = 1,
+                    X1 = 310, Y1 = 0,
+                    X2 = 250, Y2 = 900
+                };
+                shimmerHost.Children.Add(shimmerLine);
+                canvasLayer.Children.Add(shimmerHost);
+
+                var vignette = new Border {
+                    Background = Theme.BottomVignette,
+                    IsHitTestVisible = false
+                };
+                canvasLayer.Children.Add(vignette);
+            }
 
             var rootGrid = new Grid();
-            rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });
+            rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(barHeight) });
             rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            // Top custom 32 DIP title bar (#0B0B0D, bottom 1px #26272B)
-            var titleBar = new Border {
-                Background = Theme.TitleBarDark,
-                BorderBrush = Theme.TitleBarBorder,
-                BorderThickness = new Thickness(0, 0, 0, 1)
-            };
+            // Lightweight borderless top bar (blends directly into window background)
             var barGrid = new Grid();
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
-            var diamond = new Rectangle {
-                Width = 8, Height = 8,
-                Fill = Theme.PrtsCyan,
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = new RotateTransform(45),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 9, 0),
-                Effect = new DropShadowEffect { Color = Theme.PrtsCyanColor, BlurRadius = 6, ShadowDepth = 0, Opacity = 0.85 }
-            };
-            left.Children.Add(diamond);
-            left.Children.Add(new TextBlock {
-                Text = barTitle,
-                Foreground = Theme.TextPrimary,
-                FontFamily = Theme.UiFont,
-                FontSize = 12,
-                FontWeight = FontWeights.Bold,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            if (!String.IsNullOrEmpty(subTag))
+            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24, 0, 0, 0) };
+            if (isMainWindow)
             {
                 left.Children.Add(new TextBlock {
-                    Text = subTag,
-                    Foreground = Theme.TextDim,
-                    FontFamily = Theme.MonoFont,
-                    FontSize = 10.5,
+                    Text = "MAD",
+                    Foreground = Theme.TextPrimary,
+                    FontFamily = Theme.UiFont,
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.Bold,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                left.Children.Add(new TextBlock {
+                    Text = " / ",
+                    Foreground = Theme.TextMuted,
+                    FontFamily = Theme.UiFont,
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                left.Children.Add(new TextBlock {
+                    Text = "方舟日常托管",
+                    Foreground = Theme.TextSecondary,
+                    FontFamily = Theme.UiFont,
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                left.Children.Add(new TextBlock {
+                    Text = "本地运行 · 账号不出本机",
+                    Foreground = Theme.TextSubtle,
+                    FontFamily = Theme.UiFont,
+                    FontSize = 11,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(10, 1, 0, 0)
+                    Margin = new Thickness(14, 0, 0, 0)
+                });
+            }
+            else
+            {
+                left.Margin = new Thickness(18, 0, 0, 0);
+                left.Children.Add(new TextBlock {
+                    Text = dialogTitle ?? Program.ProductDisplayName,
+                    Foreground = Theme.TextPrimary,
+                    FontFamily = Theme.UiFont,
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.Bold,
+                    VerticalAlignment = VerticalAlignment.Center
                 });
             }
             Grid.SetColumn(left, 0);
@@ -185,43 +219,21 @@ namespace MaaAutomatesDailies
             var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Stretch };
             if (canMinimize)
             {
-                right.Children.Add(MakeChromeButton("─", Theme.HoverPlate, Theme.TextPrimary, delegate { win.WindowState = WindowState.Minimized; }));
+                right.Children.Add(MakeChromeButton("─", Theme.CharcoalHover, Theme.TextPrimary, delegate { win.WindowState = WindowState.Minimized; }));
             }
             right.Children.Add(MakeChromeButton("✕", Theme.CloseHoverRed, Brushes.White, delegate { win.Close(); }));
             Grid.SetColumn(right, 1);
             barGrid.Children.Add(right);
 
-            titleBar.Child = barGrid;
-            Grid.SetRow(titleBar, 0);
-            rootGrid.Children.Add(titleBar);
-
-            // Body canvas with 24x24 tactical grid + optional PRTS watermark
-            var bodyHost = new Grid {
-                Background = Theme.TacticalGridBrush,
-                ClipToBounds = true
-            };
-            if (showWatermark)
-            {
-                var wm = new TextBlock {
-                    Text = "PRTS",
-                    FontFamily = Theme.MonoFont,
-                    FontSize = 84,
-                    FontWeight = FontWeights.Black,
-                    Foreground = Theme.WatermarkBrush,
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(0, -14, -8, 0),
-                    IsHitTestVisible = false
-                };
-                bodyHost.Children.Add(wm);
-            }
+            Grid.SetRow(barGrid, 0);
+            rootGrid.Children.Add(barGrid);
 
             var contentGrid = new Grid();
-            bodyHost.Children.Add(contentGrid);
-            Grid.SetRow(bodyHost, 1);
-            rootGrid.Children.Add(bodyHost);
+            Grid.SetRow(contentGrid, 1);
+            rootGrid.Children.Add(contentGrid);
 
-            outerBorder.Child = rootGrid;
+            canvasLayer.Children.Add(rootGrid);
+            outerBorder.Child = canvasLayer;
             win.Content = outerBorder;
             return contentGrid;
         }
@@ -232,7 +244,7 @@ namespace MaaAutomatesDailies
                 Text = glyph,
                 Foreground = Theme.TextSecondary,
                 FontFamily = Theme.UiFont,
-                FontSize = 12,
+                FontSize = 11.5,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -250,75 +262,63 @@ namespace MaaAutomatesDailies
         }
     }
 
-    // Unified dark tactical modal dialog replacing all Windows MessageBoxes
+    // Unified borderless solid-block modal dialog (replaces all Windows MessageBoxes)
     internal sealed class TacticalDialog : Window
     {
         public bool Accepted { get; private set; }
 
-        public TacticalDialog(string title, string message, string badgeText, Brush badgeBrush,
-                              string primaryText, string secondaryText, bool primaryIsAlert = false)
+        public TacticalDialog(string title, string message, bool isAlert, string primaryText, string secondaryText)
         {
             Title = title;
-            Width = 460;
+            Width = 440;
             SizeToContent = SizeToContent.Height;
             ResizeMode = ResizeMode.NoResize;
             ShowInTaskbar = false;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-            var content = TacticalChrome.BuildFrame(this, title, "PRTS // DIALOG", false, false, false);
-            content.Margin = new Thickness(18, 16, 18, 16);
+            var content = CleanChrome.BuildFrame(this, false, title, false, false);
+            content.Margin = new Thickness(18, 6, 18, 18);
             content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var card = new ChamferPlate {
-                Chamfer = ChamferCorner.TopRight,
-                ChamferSize = 10,
-                PlateBackground = primaryIsAlert ? Theme.AlertPlate : Theme.ModulePlate,
-                PlateBorderBrush = primaryIsAlert ? Theme.AlertBorder : Theme.ModuleBorder,
-                LeftAccentBrush = badgeBrush ?? Theme.PrtsCyan,
-                LeftAccentWidth = 4,
-                TopHazardStripe = primaryIsAlert,
+            var msgBlock = new Border {
+                Background = isAlert ? Theme.AlertPanelBg : Theme.CharcoalMain,
                 Margin = new Thickness(0, 0, 0, 14)
             };
-            var cardInner = new StackPanel { Margin = new Thickness(16, primaryIsAlert ? 14 : 12, 14, 14) };
-            if (!String.IsNullOrEmpty(badgeText))
-            {
-                var badge = new Border {
-                    Background = badgeBrush ?? Theme.PrtsCyan,
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    Padding = new Thickness(6, 1, 6, 1),
-                    Margin = new Thickness(0, 0, 0, 8),
-                    Child = new TextBlock {
-                        Text = badgeText,
-                        Foreground = Theme.TextDark,
-                        FontFamily = Theme.MonoFont,
-                        FontSize = 10,
-                        FontWeight = FontWeights.Bold
-                    }
-                };
-                cardInner.Children.Add(badge);
-            }
-            cardInner.Children.Add(new TextBlock {
+            var msgGrid = new Grid();
+            msgGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
+            msgGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var bar = new Border { Background = isAlert ? Theme.AlertRed : Theme.RhodesBlue };
+            Grid.SetColumn(bar, 0);
+            msgGrid.Children.Add(bar);
+            var txt = new TextBlock {
                 Text = message ?? "",
                 Foreground = Theme.TextPrimary,
                 FontFamily = Theme.UiFont,
                 FontSize = 13,
                 LineHeight = 20,
-                TextWrapping = TextWrapping.Wrap
-            });
-            card.Content = cardInner;
-            Grid.SetRow(card, 0);
-            content.Children.Add(card);
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(14, 14, 14, 14)
+            };
+            Grid.SetColumn(txt, 1);
+            msgGrid.Children.Add(txt);
+            msgBlock.Child = msgGrid;
+            Grid.SetRow(msgBlock, 0);
+            content.Children.Add(msgBlock);
 
             var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             if (!String.IsNullOrEmpty(secondaryText))
             {
-                var cancelBtn = new TacticalButton(secondaryText, 7) { Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+                var cancelBtn = new SolidTileButton(secondaryText, TileTone.CharcoalAux) {
+                    Margin = new Thickness(0, 0, 8, 0),
+                    MinWidth = 86,
+                    VerticalAlignment = VerticalAlignment.Stretch
+                };
                 cancelBtn.Click += delegate { Accepted = false; DialogResult = false; Close(); };
                 btnRow.Children.Add(cancelBtn);
             }
-            var okBtn = new SlabButton(primaryText ?? "确定", "CONFIRM", primaryIsAlert ? Theme.AlertRed : Theme.PrtsCyan) {
-                MinWidth = 128
+            var okBtn = new HeroSlabTile(primaryText ?? "确定", null, null, isAlert ? Theme.AlertRed : Theme.RhodesBlue, 13.5) {
+                MinWidth = 120
             };
             okBtn.Click += delegate { Accepted = true; DialogResult = true; Close(); };
             btnRow.Children.Add(okBtn);
@@ -333,23 +333,22 @@ namespace MaaAutomatesDailies
 
         internal static bool Confirm(Window owner, string title, string message, string okText, string cancelText, bool isAlert = false)
         {
-            var dlg = new TacticalDialog(title, message, isAlert ? "ALERT" : "CONFIRM",
-                isAlert ? Theme.AlertRed : Theme.OriginiumYellow, okText, cancelText, isAlert);
+            var dlg = new TacticalDialog(title, message, isAlert, okText, cancelText);
             if (owner != null && owner.IsVisible) dlg.Owner = owner;
             else dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
             return dlg.ShowDialog() == true && dlg.Accepted;
         }
     }
 
-    // Tactical emulator picker dialog with chamfered list items + preview & refresh
+    // Borderless solid-block emulator picker dialog
     internal sealed class EmulatorPickerDialog : Window
     {
         public Device SelectedDevice { get; private set; }
 
         private readonly StackPanel listPanel = new StackPanel();
         private readonly TextBlock previewNote;
-        private readonly TacticalButton previewBtn;
-        private readonly SlabButton confirmBtn;
+        private readonly SolidTileButton previewBtn;
+        private readonly HeroSlabTile confirmBtn;
         private readonly Func<Device, Task<Device[]>> onPreview;
         private List<Device> devices;
         private int selectedIndex = -1;
@@ -360,7 +359,7 @@ namespace MaaAutomatesDailies
             onPreview = previewHandler;
 
             Title = "选择模拟器";
-            Width = 540;
+            Width = 520;
             SizeToContent = SizeToContent.Height;
             MaxHeight = 560;
             ResizeMode = ResizeMode.NoResize;
@@ -368,8 +367,8 @@ namespace MaaAutomatesDailies
             WindowStartupLocation = owner != null && owner.IsVisible ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
             if (owner != null && owner.IsVisible) Owner = owner;
 
-            var content = TacticalChrome.BuildFrame(this, "选择目标模拟器", "PRTS // DEVICE SELECT", false, false, false);
-            content.Margin = new Thickness(18, 14, 18, 16);
+            var content = CleanChrome.BuildFrame(this, false, "选择模拟器", false, false);
+            content.Margin = new Thickness(18, 6, 18, 18);
             content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             content.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -391,7 +390,7 @@ namespace MaaAutomatesDailies
 
             var scroll = new ScrollViewer {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                MaxHeight = 250,
+                MaxHeight = 240,
                 Content = listPanel,
                 Margin = new Thickness(0, 0, 0, 8)
             };
@@ -400,7 +399,7 @@ namespace MaaAutomatesDailies
 
             previewNote = new TextBlock {
                 Text = "",
-                Foreground = Theme.TextMuted,
+                Foreground = Theme.TextSecondary,
                 FontFamily = Theme.UiFont,
                 FontSize = 11.5,
                 Margin = new Thickness(0, 0, 0, 10),
@@ -414,15 +413,15 @@ namespace MaaAutomatesDailies
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            previewBtn = new TacticalButton("打开看看", 7) { IsEnabled = false, VerticalAlignment = VerticalAlignment.Center };
+            previewBtn = new SolidTileButton("打开看看", TileTone.CharcoalAux) { IsEnabled = false, VerticalAlignment = VerticalAlignment.Stretch };
             previewBtn.Click += async delegate { await PreviewSelected(); };
             Grid.SetColumn(previewBtn, 0);
             footer.Children.Add(previewBtn);
 
             var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var cancelBtn = new TacticalButton("取消", 7) { Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+            var cancelBtn = new SolidTileButton("取消", TileTone.CharcoalAux) { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Stretch };
             cancelBtn.Click += delegate { DialogResult = false; Close(); };
-            confirmBtn = new SlabButton("确认接管此模拟器", "CONFIRM TARGET", Theme.PrtsCyan) { IsEnabled = false, MinWidth = 178 };
+            confirmBtn = new HeroSlabTile("继续托管", null, null, Theme.RhodesBlue, 13.5) { IsEnabled = false, MinWidth = 136 };
             confirmBtn.Click += delegate {
                 if (selectedIndex >= 0 && selectedIndex < devices.Count)
                 {
@@ -439,7 +438,6 @@ namespace MaaAutomatesDailies
             Grid.SetRow(footer, 3);
             content.Children.Add(footer);
 
-            // Default-select the first emulator that has Arknights installed
             for (int i = 0; i < devices.Count; i++)
             {
                 if (devices[i].has_arknights == true) { selectedIndex = i; break; }
@@ -455,98 +453,61 @@ namespace MaaAutomatesDailies
                 int idx = i;
                 var d = devices[i];
                 bool sel = (idx == selectedIndex);
-                var plate = new ChamferPlate {
-                    Chamfer = ChamferCorner.TopRight,
-                    ChamferSize = 10,
-                    PlateBackground = sel ? Theme.SelectedPlate : Theme.ModulePlate,
-                    PlateBorderBrush = sel ? Theme.PrtsCyan : Theme.ModuleBorder,
-                    LeftAccentBrush = sel ? Theme.PrtsCyan : Brushes.Transparent,
-                    LeftAccentWidth = sel ? 4 : 0,
-                    Margin = new Thickness(0, 0, 0, 8),
+                var tile = new Border {
+                    Background = sel ? Theme.RhodesBlue : Theme.CharcoalMain,
+                    Margin = new Thickness(0, 0, 0, 6),
+                    Padding = new Thickness(14, 11, 14, 11),
                     Cursor = Cursors.Hand
                 };
-                var row = new Grid { Margin = new Thickness(14, 10, 14, 10) };
+                var row = new Grid();
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var nameStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                nameStack.Children.Add(new TextBlock {
-                    Text = sel ? "◆ " : "◇ ",
-                    Foreground = sel ? Theme.PrtsCyan : Theme.TextDim,
-                    FontSize = 13,
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-                nameStack.Children.Add(new TextBlock {
+                var nameBlock = new TextBlock {
                     Text = d.name ?? ("MuMu " + d.index),
-                    Foreground = Theme.TextPrimary,
+                    Foreground = sel ? Brushes.White : Theme.TextPrimary,
                     FontFamily = Theme.UiFont,
                     FontSize = 13,
                     FontWeight = sel ? FontWeights.Bold : FontWeights.Normal,
                     VerticalAlignment = VerticalAlignment.Center
-                });
-                Grid.SetColumn(nameStack, 0);
-                row.Children.Add(nameStack);
-
-                // Game badge
-                string gameLabel;
-                Brush badgeBg, badgeFg;
-                if (d.has_arknights == true)
-                {
-                    gameLabel = "已装明日方舟";
-                    badgeBg = Theme.PrtsCyan;
-                    badgeFg = Theme.TextDark;
-                }
-                else if (d.has_arknights == false)
-                {
-                    gameLabel = "未装明日方舟";
-                    badgeBg = Theme.InsetBox;
-                    badgeFg = Theme.TextMuted;
-                }
-                else
-                {
-                    gameLabel = "未启动，暂未检测";
-                    badgeBg = Theme.InsetBox;
-                    badgeFg = Theme.TextMuted;
-                }
-                var gameBadge = new Border {
-                    Background = badgeBg,
-                    BorderBrush = d.has_arknights == true ? Theme.PrtsCyan : Theme.ModuleBorder,
-                    BorderThickness = new Thickness(1),
-                    Padding = new Thickness(7, 2, 7, 2),
-                    Margin = new Thickness(8, 0, 10, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Child = new TextBlock {
-                        Text = gameLabel,
-                        Foreground = badgeFg,
-                        FontFamily = Theme.UiFont,
-                        FontSize = 10.5,
-                        FontWeight = d.has_arknights == true ? FontWeights.Bold : FontWeights.Normal
-                    }
                 };
-                Grid.SetColumn(gameBadge, 1);
-                row.Children.Add(gameBadge);
+                Grid.SetColumn(nameBlock, 0);
+                row.Children.Add(nameBlock);
 
-                // Online / Offline pill
-                var stateBlock = new TextBlock {
-                    Text = d.running ? "● ONLINE" : "● OFFLINE",
-                    Foreground = d.running ? Theme.PrtsCyan : Theme.TextDim,
-                    FontFamily = Theme.MonoFont,
-                    FontSize = 10.5,
-                    FontWeight = FontWeights.Bold,
+                string gameLabel = d.has_arknights == true
+                    ? "已装明日方舟"
+                    : (d.has_arknights == false ? "未装明日方舟" : "未启动，暂未检测");
+                var gameBlock = new TextBlock {
+                    Text = gameLabel,
+                    Foreground = sel ? Theme.RhodesSubText : (d.has_arknights == true ? Theme.RhodesBlue : Theme.TextSecondary),
+                    FontFamily = Theme.UiFont,
+                    FontSize = 11.5,
+                    FontWeight = (d.has_arknights == true) ? FontWeights.SemiBold : FontWeights.Normal,
                     VerticalAlignment = VerticalAlignment.Center,
-                    MinWidth = 68,
+                    Margin = new Thickness(10, 0, 12, 0)
+                };
+                Grid.SetColumn(gameBlock, 1);
+                row.Children.Add(gameBlock);
+
+                var stateBlock = new TextBlock {
+                    Text = d.running ? "运行中" : "未运行",
+                    Foreground = sel ? Brushes.White : (d.running ? Theme.TextPrimary : Theme.TextMuted),
+                    FontFamily = Theme.UiFont,
+                    FontSize = 11.5,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    MinWidth = 46,
                     TextAlignment = TextAlignment.Right
                 };
                 Grid.SetColumn(stateBlock, 2);
                 row.Children.Add(stateBlock);
 
-                plate.Content = row;
-                plate.MouseLeftButtonUp += delegate {
+                tile.Child = row;
+                tile.MouseLeftButtonUp += delegate {
                     selectedIndex = idx;
                     RenderItems();
                 };
-                listPanel.Children.Add(plate);
+                listPanel.Children.Add(tile);
             }
             bool hasSel = (selectedIndex >= 0 && selectedIndex < devices.Count);
             previewBtn.IsEnabled = hasSel;
@@ -570,8 +531,8 @@ namespace MaaAutomatesDailies
                     selectedIndex = devices.FindIndex(d => d.index == keepIndex);
                     RenderItems();
                 }
-                previewNote.Foreground = Theme.PrtsCyan;
-                previewNote.Text = "已打开「" + target.name + "」并刷新状态，确认后点右侧按钮继续。";
+                previewNote.Foreground = Theme.RhodesBlue;
+                previewNote.Text = "已打开「" + target.name + "」并刷新状态，确认后点继续托管。";
             }
             catch (Exception)
             {
@@ -585,36 +546,35 @@ namespace MaaAutomatesDailies
         }
     }
 
-    // Dark tactical 7-day execution log window
+    // Dark borderless 7-day history log window
     internal sealed class HistoryWindow : Window
     {
         private readonly TextBox logBox;
 
         public HistoryWindow(Window owner, string initialText)
         {
-            Title = "近七天执勤记录";
-            Width = 680;
-            Height = 490;
+            Title = "近七天记录";
+            Width = 660;
+            Height = 480;
             MinWidth = 440;
             MinHeight = 300;
             WindowStartupLocation = owner != null && owner.IsVisible ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
             if (owner != null && owner.IsVisible) Owner = owner;
 
-            var content = TacticalChrome.BuildFrame(this, "近七天执勤记录", "PRTS // 7-DAY LOG (UTC+8)", true, true, false);
-            content.Margin = new Thickness(14);
+            var content = CleanChrome.BuildFrame(this, false, "近七天记录（北京时间）", true, true);
+            content.Margin = new Thickness(16, 4, 16, 16);
             logBox = new TextBox {
                 Text = initialText ?? "",
                 IsReadOnly = true,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Background = Theme.InsetBox,
+                Background = Theme.InsetDark,
                 Foreground = Theme.TextPrimary,
-                BorderBrush = Theme.InsetBorder,
-                BorderThickness = new Thickness(1),
+                BorderThickness = new Thickness(0),
                 FontFamily = Theme.MonoFont,
                 FontSize = 12,
-                Padding = new Thickness(10)
+                Padding = new Thickness(12)
             };
             content.Children.Add(logBox);
         }

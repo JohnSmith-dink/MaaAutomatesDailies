@@ -1,94 +1,103 @@
 using System;
-using System.IO;
-using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
+using System.Windows.Media.Effects;
 
 namespace MaaAutomatesDailies
 {
     internal static class Theme
     {
-        // Color tokens (Arknights PRTS Industrial Tactical Palette)
-        internal static readonly Color TitleBarDarkColor = Color.FromRgb(0x0B, 0x0B, 0x0D);
-        internal static readonly Color TitleBarBorderColor = Color.FromRgb(0x26, 0x27, 0x2B);
-        internal static readonly Color ChassisDarkColor = Color.FromRgb(0x14, 0x14, 0x16);
-        internal static readonly Color ModulePlateColor = Color.FromRgb(0x1B, 0x1C, 0x20);
-        internal static readonly Color ModuleBorderColor = Color.FromRgb(0x2E, 0x30, 0x36);
-        internal static readonly Color SelectedPlateColor = Color.FromRgb(0x20, 0x23, 0x29);
-        internal static readonly Color InsetBoxColor = Color.FromRgb(0x12, 0x13, 0x16);
-        internal static readonly Color InsetBorderColor = Color.FromRgb(0x28, 0x2A, 0x30);
+        // Window & surface colors (Arknights Home Composition D palette)
+        internal static readonly Color WindowOuterBorderColor = Color.FromRgb(0x2D, 0x32, 0x3A);
+        internal static readonly Color DialogDarkBgColor = Color.FromRgb(0x1C, 0x1F, 0x24);
 
-        internal static readonly Color ActionSlabColor = Color.FromRgb(0xF2, 0xF2, 0xF3);
-        internal static readonly Color ActionSlabHoverColor = Color.FromRgb(0xFF, 0xFF, 0xFF);
-        internal static readonly Color ActionSlabPressColor = Color.FromRgb(0xDC, 0xDC, 0xE0);
-        internal static readonly Color ActionSlabDisabledColor = Color.FromRgb(0x3F, 0x3F, 0x46);
+        // Stark cold-white hero slab
+        internal static readonly Color HeroSlabColor = Color.FromRgb(0xF0, 0xF2, 0xF4);
+        internal static readonly Color HeroSlabHoverColor = Color.FromRgb(0xFF, 0xFF, 0xFF);
+        internal static readonly Color HeroSlabPressColor = Color.FromRgb(0xDF, 0xE3, 0xE8);
+        internal static readonly Color HeroSlabDisabledColor = Color.FromRgb(0x3A, 0x40, 0x4A);
+        internal static readonly Color HeroPrimaryTextColor = Color.FromRgb(0x18, 0x1B, 0x1F);
+        internal static readonly Color HeroSecondaryTextColor = Color.FromRgb(0x65, 0x6D, 0x78);
 
-        internal static readonly Color PrtsCyanColor = Color.FromRgb(0x00, 0xB2, 0xFF);
-        internal static readonly Color PrtsCyanDeepColor = Color.FromRgb(0x00, 0x88, 0xCC);
-        internal static readonly Color OriginiumYellowColor = Color.FromRgb(0xFF, 0xD4, 0x00);
-        internal static readonly Color AlertRedColor = Color.FromRgb(0xFF, 0x3B, 0x30);
-        internal static readonly Color CloseHoverRedColor = Color.FromRgb(0xDC, 0x26, 0x26);
+        // Rhodes Island blue active slab
+        internal static readonly Color RhodesBlueColor = Color.FromRgb(0x00, 0x98, 0xDC);
+        internal static readonly Color RhodesBlueHoverColor = Color.FromRgb(0x0A, 0xA4, 0xE8);
 
-        internal static readonly Color AlertPlateColor = Color.FromRgb(0x1D, 0x15, 0x17);
-        internal static readonly Color AlertBorderColor = Color.FromRgb(0x52, 0x25, 0x29);
-        internal static readonly Color WarnPlateColor = Color.FromRgb(0x1F, 0x1B, 0x12);
-        internal static readonly Color WarnBorderColor = Color.FromRgb(0x5A, 0x48, 0x16);
+        // Light silver secondary slab
+        internal static readonly Color SilverSlabColor = Color.FromRgb(0xE3, 0xE6, 0xEA);
+        internal static readonly Color SilverSlabHoverColor = Color.FromRgb(0xEE, 0xF0, 0xF3);
+        internal static readonly Color SilverTextColor = Color.FromRgb(0x1E, 0x22, 0x27);
 
-        internal static readonly Color TextPrimaryColor = Color.FromRgb(0xF4, 0xF4, 0xF5);
-        internal static readonly Color TextSecondaryColor = Color.FromRgb(0xA1, 0xA1, 0xAA);
-        internal static readonly Color TextMutedColor = Color.FromRgb(0x71, 0x71, 0x7A);
-        internal static readonly Color TextDimColor = Color.FromRgb(0x52, 0x52, 0x5B);
-        internal static readonly Color TextDarkColor = Color.FromRgb(0x11, 0x11, 0x13);
-        internal static readonly Color AlertTitleColor = Color.FromRgb(0xFE, 0xCA, 0xCA);
-        internal static readonly Color AlertBodyColor = Color.FromRgb(0xD4, 0xD4, 0xD8);
+        // Matte charcoal slabs (no glowing borders)
+        internal static readonly Color CharcoalMainColor = Color.FromRgb(0x28, 0x2D, 0x34);
+        internal static readonly Color CharcoalAuxColor = Color.FromRgb(0x22, 0x26, 0x2C);
+        internal static readonly Color CharcoalHoverColor = Color.FromRgb(0x2C, 0x31, 0x3A);
+        internal static readonly Color CharcoalDoneStepColor = Color.FromRgb(0x25, 0x2A, 0x31);
+        internal static readonly Color CharcoalPendingStepColor = Color.FromRgb(0x1F, 0x23, 0x29);
+        internal static readonly Color InsetDarkColor = Color.FromRgb(0x15, 0x18, 0x1C);
+        internal static readonly Color EmptyBarColor = Color.FromRgb(0x3A, 0x40, 0x4A);
 
-        // Frozen SolidColorBrushes
-        internal static readonly SolidColorBrush TitleBarDark = Freeze(TitleBarDarkColor);
-        internal static readonly SolidColorBrush TitleBarBorder = Freeze(TitleBarBorderColor);
-        internal static readonly SolidColorBrush ChassisDark = Freeze(ChassisDarkColor);
-        internal static readonly SolidColorBrush ModulePlate = Freeze(ModulePlateColor);
-        internal static readonly SolidColorBrush ModuleBorder = Freeze(ModuleBorderColor);
-        internal static readonly SolidColorBrush SelectedPlate = Freeze(SelectedPlateColor);
-        internal static readonly SolidColorBrush InsetBox = Freeze(InsetBoxColor);
-        internal static readonly SolidColorBrush InsetBorder = Freeze(InsetBorderColor);
+        // Status accents
+        internal static readonly Color AmberColor = Color.FromRgb(0xE5, 0xA9, 0x3B);
+        internal static readonly Color AlertRedColor = Color.FromRgb(0xD9, 0x4A, 0x4A);
+        internal static readonly Color AlertSoftTextColor = Color.FromRgb(0xE0, 0x7A, 0x7A);
+        internal static readonly Color AlertPanelBgColor = Color.FromRgb(0x2B, 0x23, 0x26);
+        internal static readonly Color CloseHoverRedColor = Color.FromRgb(0xC9, 0x3B, 0x3B);
 
-        internal static readonly SolidColorBrush ActionSlab = Freeze(ActionSlabColor);
-        internal static readonly SolidColorBrush ActionSlabHover = Freeze(ActionSlabHoverColor);
-        internal static readonly SolidColorBrush ActionSlabPress = Freeze(ActionSlabPressColor);
-        internal static readonly SolidColorBrush ActionSlabDisabled = Freeze(ActionSlabDisabledColor);
+        // Dark-surface typography
+        internal static readonly Color TextPrimaryColor = Color.FromRgb(0xF3, 0xF5, 0xF7);
+        internal static readonly Color TextSecondaryColor = Color.FromRgb(0x8B, 0x93, 0x9E);
+        internal static readonly Color TextMutedColor = Color.FromRgb(0x63, 0x6B, 0x78);
+        internal static readonly Color TextSubtleColor = Color.FromRgb(0x5F, 0x67, 0x73);
 
-        internal static readonly SolidColorBrush PrtsCyan = Freeze(PrtsCyanColor);
-        internal static readonly SolidColorBrush PrtsCyanDeep = Freeze(PrtsCyanDeepColor);
-        internal static readonly SolidColorBrush PrtsCyanSoft = Freeze(Color.FromArgb(0x22, 0x00, 0xB2, 0xFF));
-        internal static readonly SolidColorBrush PrtsCyanWire = Freeze(Color.FromArgb(0x73, 0x00, 0xB2, 0xFF));
-        internal static readonly SolidColorBrush OriginiumYellow = Freeze(OriginiumYellowColor);
+        // Frozen brushes
+        internal static readonly SolidColorBrush WindowOuterBorder = Freeze(WindowOuterBorderColor);
+        internal static readonly SolidColorBrush DialogDarkBg = Freeze(DialogDarkBgColor);
+
+        internal static readonly SolidColorBrush HeroSlab = Freeze(HeroSlabColor);
+        internal static readonly SolidColorBrush HeroSlabHover = Freeze(HeroSlabHoverColor);
+        internal static readonly SolidColorBrush HeroSlabPress = Freeze(HeroSlabPressColor);
+        internal static readonly SolidColorBrush HeroSlabDisabled = Freeze(HeroSlabDisabledColor);
+        internal static readonly SolidColorBrush HeroPrimaryText = Freeze(HeroPrimaryTextColor);
+        internal static readonly SolidColorBrush HeroSecondaryText = Freeze(HeroSecondaryTextColor);
+        internal static readonly SolidColorBrush HeroWatermark = Freeze(Color.FromArgb(0x0E, 0x00, 0x00, 0x00));
+
+        internal static readonly SolidColorBrush RhodesBlue = Freeze(RhodesBlueColor);
+        internal static readonly SolidColorBrush RhodesBlueHover = Freeze(RhodesBlueHoverColor);
+        internal static readonly SolidColorBrush RhodesSubText = Freeze(Color.FromArgb(0xDB, 0xFF, 0xFF, 0xFF));
+        internal static readonly SolidColorBrush RhodesWatermark = Freeze(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
+
+        internal static readonly SolidColorBrush SilverSlab = Freeze(SilverSlabColor);
+        internal static readonly SolidColorBrush SilverSlabHover = Freeze(SilverSlabHoverColor);
+        internal static readonly SolidColorBrush SilverText = Freeze(SilverTextColor);
+
+        internal static readonly SolidColorBrush CharcoalMain = Freeze(CharcoalMainColor);
+        internal static readonly SolidColorBrush CharcoalAux = Freeze(CharcoalAuxColor);
+        internal static readonly SolidColorBrush CharcoalHover = Freeze(CharcoalHoverColor);
+        internal static readonly SolidColorBrush CharcoalDoneStep = Freeze(CharcoalDoneStepColor);
+        internal static readonly SolidColorBrush CharcoalPendingStep = Freeze(CharcoalPendingStepColor);
+        internal static readonly SolidColorBrush InsetDark = Freeze(InsetDarkColor);
+        internal static readonly SolidColorBrush EmptyBar = Freeze(EmptyBarColor);
+
+        internal static readonly SolidColorBrush Amber = Freeze(AmberColor);
         internal static readonly SolidColorBrush AlertRed = Freeze(AlertRedColor);
-        internal static readonly SolidColorBrush AlertRedWire = Freeze(Color.FromArgb(0x73, 0xFF, 0x3B, 0x30));
+        internal static readonly SolidColorBrush AlertSoftText = Freeze(AlertSoftTextColor);
+        internal static readonly SolidColorBrush AlertPanelBg = Freeze(AlertPanelBgColor);
         internal static readonly SolidColorBrush CloseHoverRed = Freeze(CloseHoverRedColor);
-
-        internal static readonly SolidColorBrush AlertPlate = Freeze(AlertPlateColor);
-        internal static readonly SolidColorBrush AlertBorder = Freeze(AlertBorderColor);
-        internal static readonly SolidColorBrush WarnPlate = Freeze(WarnPlateColor);
-        internal static readonly SolidColorBrush WarnBorder = Freeze(WarnBorderColor);
 
         internal static readonly SolidColorBrush TextPrimary = Freeze(TextPrimaryColor);
         internal static readonly SolidColorBrush TextSecondary = Freeze(TextSecondaryColor);
         internal static readonly SolidColorBrush TextMuted = Freeze(TextMutedColor);
-        internal static readonly SolidColorBrush TextDim = Freeze(TextDimColor);
-        internal static readonly SolidColorBrush TextDark = Freeze(TextDarkColor);
-        internal static readonly SolidColorBrush AlertTitle = Freeze(AlertTitleColor);
-        internal static readonly SolidColorBrush AlertBody = Freeze(AlertBodyColor);
-        internal static readonly SolidColorBrush WatermarkBrush = Freeze(Color.FromArgb(0x07, 0xFF, 0xFF, 0xFF));
-        internal static readonly SolidColorBrush HoverPlate = Freeze(Color.FromRgb(0x25, 0x27, 0x2E));
+        internal static readonly SolidColorBrush TextSubtle = Freeze(TextSubtleColor);
+        internal static readonly SolidColorBrush DiagonalShimmer = Freeze(Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF));
 
         internal static readonly FontFamily UiFont = new FontFamily("Microsoft YaHei UI");
         internal static readonly FontFamily MonoFont = new FontFamily("Cascadia Mono, Consolas");
+        internal static readonly FontFamily WatermarkFont = new FontFamily("Segoe UI Black, Arial Black, Arial");
 
-        internal static readonly DrawingBrush TacticalGridBrush = CreateTacticalGridBrush();
-        internal static readonly DrawingBrush HazardBrush = CreateHazardBrush();
-        internal static readonly DrawingBrush TrackStripeBrush = CreateTrackStripeBrush();
+        internal static readonly LinearGradientBrush WindowBgGradient = CreateWindowBgGradient();
+        internal static readonly LinearGradientBrush BottomVignette = CreateBottomVignette();
         internal static readonly ImageSource AppWindowIcon = CreateAppWindowIcon();
 
         private static SolidColorBrush Freeze(Color c)
@@ -98,143 +107,76 @@ namespace MaaAutomatesDailies
             return b;
         }
 
-        private static DrawingBrush CreateTacticalGridBrush()
+        private static LinearGradientBrush CreateWindowBgGradient()
         {
-            var group = new DrawingGroup();
-            group.Children.Add(new GeometryDrawing(ChassisDark, null, new RectangleGeometry(new Rect(0, 0, 24, 24))));
-            var pen = new Pen(Freeze(Color.FromArgb(0x08, 0xFF, 0xFF, 0xFF)), 1.0);
-            pen.Freeze();
-            var lines = new GeometryGroup();
-            lines.Children.Add(new LineGeometry(new Point(0, 23.5), new Point(24, 23.5)));
-            lines.Children.Add(new LineGeometry(new Point(23.5, 0), new Point(23.5, 24)));
-            group.Children.Add(new GeometryDrawing(null, pen, lines));
-            var brush = new DrawingBrush(group) {
-                TileMode = TileMode.Tile,
-                Viewport = new Rect(0, 0, 24, 24),
-                ViewportUnits = BrushMappingMode.Absolute
+            // 125 deg linear gradient: #1A1D21 (0%) -> #20242A (58%) -> #1B1E23 (100%)
+            var brush = new LinearGradientBrush {
+                StartPoint = new Point(0.15, 0.0),
+                EndPoint = new Point(0.85, 1.0)
             };
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x1A, 0x1D, 0x21), 0.0));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x20, 0x24, 0x2A), 0.58));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x1B, 0x1E, 0x23), 1.0));
             brush.Freeze();
             return brush;
         }
 
-        private static DrawingBrush CreateHazardBrush()
+        private static LinearGradientBrush CreateBottomVignette()
         {
-            var group = new DrawingGroup();
-            var darkBg = Freeze(Color.FromRgb(0x1F, 0x14, 0x16));
-            group.Children.Add(new GeometryDrawing(darkBg, null, new RectangleGeometry(new Rect(0, 0, 12, 12))));
-            var stripe = new StreamGeometry();
-            using (var ctx = stripe.Open())
-            {
-                ctx.BeginFigure(new Point(0, 12), true, true);
-                ctx.LineTo(new Point(6, 12), true, false);
-                ctx.LineTo(new Point(12, 6), true, false);
-                ctx.LineTo(new Point(12, 0), true, false);
-                ctx.BeginFigure(new Point(0, 0), true, true);
-                ctx.LineTo(new Point(6, 0), true, false);
-                ctx.LineTo(new Point(0, 6), true, false);
-            }
-            stripe.Freeze();
-            group.Children.Add(new GeometryDrawing(AlertRed, null, stripe));
-            var brush = new DrawingBrush(group) {
-                TileMode = TileMode.Tile,
-                Viewport = new Rect(0, 0, 12, 12),
-                ViewportUnits = BrushMappingMode.Absolute
+            var brush = new LinearGradientBrush {
+                StartPoint = new Point(0.5, 0.0),
+                EndPoint = new Point(0.5, 1.0)
             };
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0x00, 0x00, 0x00), 0.65));
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x22, 0x00, 0x00, 0x00), 1.0));
             brush.Freeze();
             return brush;
         }
 
-        private static DrawingBrush CreateTrackStripeBrush()
+        internal static DropShadowEffect TileShadow()
         {
-            var group = new DrawingGroup();
-            var bg = Freeze(Color.FromRgb(0x18, 0x1A, 0x1E));
-            var fg = Freeze(Color.FromRgb(0x1E, 0x20, 0x24));
-            group.Children.Add(new GeometryDrawing(bg, null, new RectangleGeometry(new Rect(0, 0, 10, 10))));
-            var stripe = new StreamGeometry();
-            using (var ctx = stripe.Open())
-            {
-                ctx.BeginFigure(new Point(0, 10), true, true);
-                ctx.LineTo(new Point(5, 10), true, false);
-                ctx.LineTo(new Point(10, 5), true, false);
-                ctx.LineTo(new Point(10, 0), true, false);
-                ctx.BeginFigure(new Point(0, 0), true, true);
-                ctx.LineTo(new Point(5, 0), true, false);
-                ctx.LineTo(new Point(0, 5), true, false);
-            }
-            stripe.Freeze();
-            group.Children.Add(new GeometryDrawing(fg, null, stripe));
-            var brush = new DrawingBrush(group) {
-                TileMode = TileMode.Tile,
-                Viewport = new Rect(0, 0, 10, 10),
-                ViewportUnits = BrushMappingMode.Absolute
+            var fx = new DropShadowEffect {
+                Color = Colors.Black,
+                BlurRadius = 18,
+                ShadowDepth = 6,
+                Direction = 270,
+                Opacity = 0.26
             };
-            brush.Freeze();
-            return brush;
+            fx.Freeze();
+            return fx;
         }
 
+        // Scheme 1 icon as WPF DrawingImage (matches windows/mad.ico 64x64 spec)
         internal static ImageSource CreateAppWindowIcon()
         {
-            // Render crisp vector Originium Rhombus Armor Plate as WPF DrawingImage (matches mad.ico)
             var group = new DrawingGroup();
-            // Outer octagonal chamfer plate (0..64)
-            var plate = new StreamGeometry();
-            using (var ctx = plate.Open())
-            {
-                ctx.BeginFigure(new Point(15, 3), true, true);
-                ctx.LineTo(new Point(61, 3), true, false);
-                ctx.LineTo(new Point(61, 49), true, false);
-                ctx.LineTo(new Point(49, 61), true, false);
-                ctx.LineTo(new Point(3, 61), true, false);
-                ctx.LineTo(new Point(3, 15), true, false);
-            }
-            plate.Freeze();
-            var steelPen = new Pen(Freeze(Color.FromRgb(0x36, 0x39, 0x42)), 2.0);
-            steelPen.Freeze();
-            group.Children.Add(new GeometryDrawing(Freeze(Color.FromRgb(0x14, 0x15, 0x18)), steelPen, plate));
+            var baseRect = new RectangleGeometry(new Rect(0, 0, 64, 64), 13, 13);
+            baseRect.Freeze();
+            group.Children.Add(new GeometryDrawing(Freeze(Color.FromRgb(0x1C, 0x20, 0x26)), null, baseRect));
 
-            // Top-left cyan corner guard
-            var guard = new StreamGeometry();
-            using (var ctx = guard.Open())
-            {
-                ctx.BeginFigure(new Point(3, 25), false, false);
-                ctx.LineTo(new Point(3, 15), true, false);
-                ctx.LineTo(new Point(15, 3), true, false);
-                ctx.LineTo(new Point(25, 3), true, false);
-            }
-            guard.Freeze();
-            var guardPen = new Pen(PrtsCyan, 3.0);
-            guardPen.Freeze();
-            group.Children.Add(new GeometryDrawing(null, guardPen, guard));
+            // Left Rhodes Island blue bar x=0..4, y=14..50
+            var blueBar = new RectangleGeometry(new Rect(0, 14, 4, 36));
+            blueBar.Freeze();
+            group.Children.Add(new GeometryDrawing(RhodesBlue, null, blueBar));
 
-            // Center 45-deg rhombus wireframe + 10% cyan fill
-            var rh = new StreamGeometry();
-            using (var ctx = rh.Open())
+            // Centered cold-white polyline M: (17,45) -> (17,19) -> (33,35) -> (49,19) -> (49,45)
+            var mGeo = new StreamGeometry();
+            using (var ctx = mGeo.Open())
             {
-                ctx.BeginFigure(new Point(32, 11), true, true);
-                ctx.LineTo(new Point(53, 32), true, false);
-                ctx.LineTo(new Point(32, 53), true, false);
-                ctx.LineTo(new Point(11, 32), true, false);
+                ctx.BeginFigure(new Point(17, 45), false, false);
+                ctx.LineTo(new Point(17, 19), true, false);
+                ctx.LineTo(new Point(33, 35), true, false);
+                ctx.LineTo(new Point(49, 19), true, false);
+                ctx.LineTo(new Point(49, 45), true, false);
             }
-            rh.Freeze();
-            var rhPen = new Pen(PrtsCyan, 2.2);
-            rhPen.Freeze();
-            group.Children.Add(new GeometryDrawing(Freeze(Color.FromArgb(0x1A, 0x00, 0xB2, 0xFF)), rhPen, rh));
-
-            // Crisp pure white checkmark
-            var ck = new StreamGeometry();
-            using (var ctx = ck.Open())
-            {
-                ctx.BeginFigure(new Point(19, 33), false, false);
-                ctx.LineTo(new Point(29, 43), true, false);
-                ctx.LineTo(new Point(48, 21), true, false);
-            }
-            ck.Freeze();
-            var ckPen = new Pen(Brushes.White, 4.2) { StartLineCap = PenLineCap.Square, EndLineCap = PenLineCap.Square };
-            ckPen.Freeze();
-            group.Children.Add(new GeometryDrawing(null, ckPen, ck));
-
-            // Bottom-right yellow anchor square
-            group.Children.Add(new GeometryDrawing(OriginiumYellow, null, new RectangleGeometry(new Rect(45, 45, 8, 8))));
+            mGeo.Freeze();
+            var mPen = new Pen(HeroSlab, 4.5) {
+                StartLineCap = PenLineCap.Square,
+                EndLineCap = PenLineCap.Square,
+                LineJoin = PenLineJoin.Miter
+            };
+            mPen.Freeze();
+            group.Children.Add(new GeometryDrawing(null, mPen, mGeo));
 
             var img = new DrawingImage(group);
             img.Freeze();
@@ -252,23 +194,22 @@ namespace MaaAutomatesDailies
                     TextWrapping = TextWrapping.Wrap,
                     MaxWidth = 280
                 },
-                Background = InsetBox,
-                BorderBrush = PrtsCyan,
+                Background = InsetDark,
+                BorderBrush = WindowOuterBorder,
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(8, 5, 8, 5)
+                Padding = new Thickness(9, 6, 9, 6)
             };
         }
 
         internal static TextBox DarkTextBox(bool readOnly = false)
         {
             return new TextBox {
-                Background = InsetBox,
+                Background = InsetDark,
                 Foreground = TextPrimary,
-                CaretBrush = PrtsCyan,
-                SelectionBrush = PrtsCyanDeep,
-                BorderBrush = ModuleBorder,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(7, 5, 7, 5),
+                CaretBrush = RhodesBlue,
+                SelectionBrush = RhodesBlue,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(8, 6, 8, 6),
                 FontFamily = UiFont,
                 FontSize = 12,
                 IsReadOnly = readOnly,
@@ -276,21 +217,20 @@ namespace MaaAutomatesDailies
             };
         }
 
-        internal static CheckBox DarkCheckBox(string text)
+        internal static CheckBox DarkCheckBox(string text, Brush foreground = null)
         {
-            var cb = new CheckBox {
+            return new CheckBox {
                 Content = new TextBlock {
                     Text = text,
-                    Foreground = TextSecondary,
+                    Foreground = foreground ?? TextSecondary,
                     FontFamily = UiFont,
-                    FontSize = 12,
+                    FontSize = 11.5,
                     VerticalAlignment = VerticalAlignment.Center
                 },
-                Foreground = TextSecondary,
+                Foreground = foreground ?? TextSecondary,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Cursor = System.Windows.Input.Cursors.Hand
             };
-            return cb;
         }
     }
 }

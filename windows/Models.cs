@@ -15,14 +15,13 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.15.0.0")]
+[assembly: AssemblyVersion("0.15.1.0")]
 
 namespace MaaAutomatesDailies
 {
     internal static class Program
     {
         internal const string ProductDisplayName = "MAD方舟日常托管";
-        internal const string VersionTag = "v0.15";
 
         [STAThread]
         private static int Main(string[] args)
@@ -93,7 +92,7 @@ namespace MaaAutomatesDailies
         {
             var app = new Application();
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            var dlg = new TacticalDialog(title, message, isAlert ? "ALERT" : "NOTICE", isAlert ? Theme.AlertRed : Theme.PrtsCyan, "我知道了", null);
+            var dlg = new TacticalDialog(title, message, isAlert, "我知道了", null);
             dlg.ShowDialog();
             app.Shutdown();
         }

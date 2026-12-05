@@ -40,6 +40,17 @@ class IconAndManifestTests(unittest.TestCase):
         iss = (WIN_DIR / "installer.iss").read_text(encoding="utf-8")
         self.assertIn("SetupIconFile=mad.ico", iss)
 
+    def test_wpf_sources_exclude_removed_ai_sticker_elements_and_jargon(self):
+        forbidden = [
+            "ChamferPlate", "CN-OFFICIAL", "RHODES.AUTO", "SCHEDULE PROTOCOL",
+            "PRTS //", "AUTHENTICATION REQUIRED", "执勤终端", "执勤策略",
+            "清剿完成", "执勤矩阵", "轮休", "跳战",
+        ]
+        for cs in sorted(WIN_DIR.glob("*.cs")):
+            text = cs.read_text(encoding="utf-8")
+            for token in forbidden:
+                self.assertNotIn(token, text, f"Forbidden token {token!r} found in {cs.name}")
+
 
 @unittest.skipUnless(os.name == "nt", "WPF offscreen smoke test requires Windows")
 class WpfOffscreenSmokeTests(unittest.TestCase):

@@ -10,7 +10,7 @@ CST = timezone(timedelta(hours=8))
 
 
 class LogonScheduleTests(unittest.TestCase):
-    def test_schedule_info_parses_logon_trigger_with_0430_fallback(self):
+    def test_schedule_info_parses_logon_trigger_with_1230_fallback(self):
         app = Path(r"C:\Tools\MAD\app")
         xml = f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -20,7 +20,7 @@ class LogonScheduleTests(unittest.TestCase):
       <Delay>PT5M</Delay>
     </LogonTrigger>
     <CalendarTrigger>
-      <StartBoundary>2026-06-01T04:30:00</StartBoundary>
+      <StartBoundary>2026-06-01T12:30:00</StartBoundary>
       <Enabled>true</Enabled>
       <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
     </CalendarTrigger>
@@ -41,11 +41,11 @@ class LogonScheduleTests(unittest.TestCase):
         self.assertTrue(info["registered"])
         self.assertTrue(info["enabled"])
         self.assertEqual(info["mode"], "logon")
-        self.assertEqual(info["time"], "04:30")
+        self.assertEqual(info["time"], "12:30")
         self.assertEqual(info["due"], "logon")
         self.assertFalse(info["wake_to_run"])
         self.assertIn("开机后自动运行", info["status"])
-        self.assertIn("04:30", info["status"])
+        self.assertIn("12:30", info["status"])
 
     def test_schedule_info_parses_daily_trigger_with_wake_to_run(self):
         app = Path(r"C:\Tools\MAD\app")
@@ -84,7 +84,7 @@ class LogonScheduleTests(unittest.TestCase):
         self.assertIn("Get-TaskUserSid", text)
         self.assertIn("UnregisterThisInstallation", text)
         self.assertIn("PT5M", text)
-        self.assertIn("AddHours(4).AddMinutes(30)", text)
+        self.assertIn("AddHours(12).AddMinutes(30)", text)
         # Validate PowerShell 5.1 syntax using PS parser
         ps = Path(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
         if ps.is_file():

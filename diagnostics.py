@@ -93,7 +93,7 @@ def export_diagnostics(output_dir=None, *, state_dir=None, app_dir=None, launche
             if log_file.is_file():
                 add_text_file(zf, f"logs/{day_str}.log", log_file)
 
-        # 3. Last 7 days of run records under runs/
+        # 3. Last 7 days of run records under runs/ (exclude notifications/ tokens and lock/tmp files)
         valid_days = {(today - timedelta(days=i)).isoformat() for i in range(7)}
         runs_dir = state / "runs"
         if runs_dir.is_dir():
@@ -104,9 +104,15 @@ def export_diagnostics(output_dir=None, *, state_dir=None, app_dir=None, launche
                     if not day_dir.is_dir() or day_dir.name not in valid_days:
                         continue
                     for item in sorted(day_dir.rglob("*")):
-                        if item.is_file():
-                            rel = item.relative_to(state).as_posix()
-                            add_text_file(zf, rel, item)
+                        if not item.is_file():
+                            continue
+                        rel_parts = [part.lower() for part in item.relative_to(day_dir).parts]
+                        if "notifications" in rel_parts:
+                            continue
+                        if item.suffix.lower() in (".lock", ".tmp"):
+                            continue
+                        rel = item.relative_to(state).as_posix()
+                        add_text_file(zf, rel, item)
 
         # 4. config.local.json and daily_tasks.json
         for filename in ("config.local.json", "daily_tasks.json"):

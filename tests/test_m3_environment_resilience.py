@@ -148,7 +148,10 @@ class FightAutoDowngradeTests(unittest.TestCase):
         }), mock.patch.object(maa_run, "emit"), mock.patch.object(os, "chdir"):
             maa_run.run(args)
 
-    def test_skippable_fight_failure_completes_remaining_tasks(self):
+    def test_skippable_fight_failure_before_battle_completes_remaining_tasks(self):
+        self.tasks_path.write_text(json.dumps({
+            "StartUp": {}, "Fight": {"stage": "CE-6"}, "Infrast": {}, "Award": {}
+        }), encoding="utf-8")
         events = [
             (10001, {"task_name": "StartUp"}),
             (10002, {"task_name": "StartUp"}),
@@ -164,7 +167,42 @@ class FightAutoDowngradeTests(unittest.TestCase):
         saved = json.loads(self.checkpoint.read_text(encoding="utf-8"))
         self.assertTrue(saved["queue_complete"])
         self.assertEqual(set(saved["completed"]), {"StartUp", "Infrast", "Award"})
-        self.assertEqual(saved["skipped"], {"Fight": maa_run.FIGHT_SKIP_REASON})
+        self.assertEqual(saved["skipped"], {"Fight": "CE-6 尚未解锁或还不能代理指挥，今天跳过了作战"})
+
+    def test_auto_deploy_failure_after_entering_battle_is_not_skipped(self):
+        events = [
+            (10001, {"task_name": "StartUp"}),
+            (10002, {"task_name": "StartUp"}),
+            (10001, {"task_name": "Fight"}),
+            (20001, {"taskchain": "Fight", "subtask": "ProcessTask", "details": {"task": "StartButton2"}}),
+            (20001, {"taskchain": "Fight", "subtask": "ProcessTask", "details": {"task": "FightMissionFailedAndStop"}}),
+            (10002, {"task_name": "Fight"}),
+            (10001, {"task_name": "Infrast"}),
+            (10002, {"task_name": "Infrast"}),
+            (10001, {"task_name": "Award"}),
+            (10002, {"task_name": "Award"}),
+            (3, {}),
+        ]
+        with self.assertRaises(RuntimeError) as ctx:
+            self._run_with_events(events)
+        self.assertIn("Fight", str(ctx.exception))
+
+    def test_task_chain_error_after_entering_battle_is_not_skipped(self):
+        events = [
+            (10001, {"task_name": "StartUp"}),
+            (10002, {"task_name": "StartUp"}),
+            (10001, {"task_name": "Fight"}),
+            (20001, {"taskchain": "Fight", "subtask": "ProcessTask", "details": {"task": "StartButton2"}}),
+            (10000, {"task_name": "Fight", "taskchain": "Fight"}),
+            (10001, {"task_name": "Infrast"}),
+            (10002, {"task_name": "Infrast"}),
+            (10001, {"task_name": "Award"}),
+            (10002, {"task_name": "Award"}),
+            (3, {}),
+        ]
+        with self.assertRaises(RuntimeError) as ctx:
+            self._run_with_events(events)
+        self.assertIn("Fight", str(ctx.exception))
 
     def test_offline_fight_failure_is_not_downgraded(self):
         events = [
@@ -189,11 +227,12 @@ class FightAutoDowngradeTests(unittest.TestCase):
         day = "2026-06-01"
         folder = state / "runs" / "mumu-0" / day
         folder.mkdir(parents=True)
+        reason = "1-7 尚未解锁或还不能代理指挥，今天跳过了作战"
         (folder / "success.json").write_text(json.dumps({
             "finished_at": "2026-06-01T12:41:00+08:00",
             "game_day": day,
             "completed": ["StartUp", "Infrast", "Award"],
-            "skipped": {"Fight": maa_run.FIGHT_SKIP_REASON},
+            "skipped": {"Fight": reason},
         }, ensure_ascii=False), encoding="utf-8")
 
         status = run_history.launcher_status(
@@ -203,10 +242,10 @@ class FightAutoDowngradeTests(unittest.TestCase):
         )
         self.assertTrue(status["today_done"])
         self.assertFalse(status["needs_attention"])
-        self.assertEqual(status["today_warning"], maa_run.FIGHT_SKIP_REASON)
+        self.assertEqual(status["today_warning"], reason)
         self.assertEqual(status["days"][-1]["status"], "done_partial")
         self.assertIn("⚠", status["summary"])
-        self.assertIn(maa_run.FIGHT_SKIP_REASON, status["report"])
+        self.assertIn(reason, status["report"])
 
 
 import os

@@ -1,5 +1,5 @@
 #define Product "MaaAutomatesDailies"
-#define DisplayName "MaaAutomatesDailies"
+#define DisplayName "MAD方舟日常托管"
 
 [Setup]
 AppId={{36F9E40B-13D5-4DAC-A7DE-11A34A7311B7}
@@ -39,6 +39,9 @@ Source: "{#Payload}\runtime\*"; DestDir: "{app}\runtime"; Flags: replacesamevers
 Source: "{#Payload}\app\*"; Excludes: "config.local.json,daily_tasks.json"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs
 Source: "{#Payload}\app\daily_tasks.json"; DestDir: "{app}\app"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#Payload}\{#Product}.exe"; DestDir: "{app}"; Flags: replacesameversion
+
+[InstallDelete]
+Type: files; Name: "{userprograms}\{#Product}.lnk"
 
 [Icons]
 Name: "{userprograms}\{#DisplayName}"; Filename: "{app}\{#Product}.exe"; WorkingDir: "{app}"; AppUserModelID: "MaaAutomatesDailies.Launcher"; AppUserModelToastActivatorCLSID: "E45F7000-A0DA-4C54-B13D-FC7E342BA801"

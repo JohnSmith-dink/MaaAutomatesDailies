@@ -23,7 +23,7 @@ STAGES = {"Config": "读取配置", "Maa": "更新 MAA", "Emulator": "启动或�
 
 def problem(stage, detail):
     for match, message in (
-        ("player index not found", "MuMu 查询不到指定实例"),
+        ("player index not found", "无法找到所选模拟器"),
         ("TouchModeNotAvailable", "MuMu 触控服务不可用"),
         ("ScreencapFailed", "MAA 无法读取模拟器画面"),
         ("failed to connect to the selected MuMu device", "MAA 未能连接到 MuMu"),
@@ -76,10 +76,10 @@ def from_log(path):
             elif "需要登录" in msg or "完成首次资源下载和账号登录" in msg:
                 events.append((when, "等待登录"))
             elif "MuMu connection recovery:" in msg:
-                events.append((when, "连接中断，正在恢复目标实例"))
+                events.append((when, "连接中断，正在恢复模拟器"))
             detail.append(msg)
         elif "player index not found" in line and events:
-            events[-1] = (events[-1][0], "MuMu 查询不到指定实例")
+            events[-1] = (events[-1][0], "无法找到所选模拟器")
     return events
 
 
@@ -321,7 +321,7 @@ def launcher_status(state, instance, now, *, sched=None, running=None):
 
 def report(state, instance, now, schedule=""):
     if not re.fullmatch(r"0|[1-9][0-9]*", instance):
-        raise ValueError("实例编号无效")
+        raise ValueError("模拟器设置无效")
     today = (now.astimezone(CST) - timedelta(hours=4)).date()
     reports = [day_report(state, instance, (today - timedelta(days=i)).isoformat()) for i in range(7)]
     if schedule:

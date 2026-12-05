@@ -19,13 +19,13 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.14.0.0")]
+[assembly: AssemblyVersion("0.14.1.0")]
 
 namespace MaaAutomatesDailies
 {
     internal static class Program
     {
-        internal const string ProductDisplayName = "MaaAutomatesDailies";
+        internal const string ProductDisplayName = "MAD方舟日常托管";
 
         [DllImport("user32.dll")]
         private static extern bool SetProcessDPIAware();
@@ -122,7 +122,7 @@ namespace MaaAutomatesDailies
         {
             string gameText = has_arknights.HasValue
                 ? (has_arknights.Value ? "已装明日方舟" : "未装明日方舟")
-                : "未检测游戏";
+                : "未启动，暂未检测";
             string stateText = running ? "运行中" : "未运行";
             return name + "（" + gameText + " · " + stateText + "）";
         }
@@ -395,7 +395,7 @@ namespace MaaAutomatesDailies
             Font = new Font("Microsoft YaHei UI", 9F);
             ForeColor = ink;
             BackColor = Color.White;
-            Text = Program.ProductDisplayName + " · 明日方舟";
+            Text = Program.ProductDisplayName;
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(640, 355);
             ClientSize = new Size(700, 340);
@@ -602,7 +602,7 @@ namespace MaaAutomatesDailies
             modeLogonHint.Dock = DockStyle.Fill;
             modeLogonHint.ForeColor = muted;
             modeLogonHint.TextAlign = ContentAlignment.MiddleLeft;
-            modeLogonHint.Text = "开机 5 分钟后自动执行；长期不关机则每天 04:30 兜底运行。";
+            modeLogonHint.Text = "开机 5 分钟后自动执行；长期不关机则每天 12:30 兜底运行。";
             wakeCheckBox.Text = "允许唤醒电脑执行（休眠/睡眠时按时唤醒）";
             wakeCheckBox.AutoSize = true;
             wakeCheckBox.Location = new Point(2, 6);
@@ -728,7 +728,7 @@ namespace MaaAutomatesDailies
                 if (ok)
                 {
                     managedNoticeLabel.ForeColor = accent;
-                    managedNoticeLabel.Text = "已生效：开机后自动运行（每日 04:30 兜底）。";
+                    managedNoticeLabel.Text = "已生效：开机后自动运行（每日 12:30 兜底）。";
                     await RefreshHistory();
                 }
             };
@@ -822,7 +822,7 @@ namespace MaaAutomatesDailies
                 {
                     managedNoticeLabel.ForeColor = accent;
                     managedNoticeLabel.Text = scheduleMode == "logon"
-                        ? "已生效：开机后自动运行（每日 04:30 兜底）。"
+                        ? "已生效：开机后自动运行（每日 12:30 兜底）。"
                         : "已生效：每天 " + SelectedDailyTime() + " 自动运行" + (wakeToRun ? "（允许唤醒电脑）。" : "。");
                     await RefreshHistory();
                 }
@@ -884,12 +884,20 @@ namespace MaaAutomatesDailies
             controlsDuringIdle.Add(failurePrimaryButton);
             btnRow.Controls.Add(failurePrimaryButton);
 
-            failureRunNowButton.Text = "立即运行一次";
-            failureRunNowButton.Width = 114;
+            failureRunNowButton.Text = "重试";
+            failureRunNowButton.Width = 96;
             failureRunNowButton.Height = 32;
             failureRunNowButton.Margin = new Padding(0, 4, 8, 0);
             failureRunNowButton.UseVisualStyleBackColor = true;
-            failureRunNowButton.Click += async delegate { await Execute("正在运行日常", () => RunDailyNow(), true); };
+            failureRunNowButton.Click += async delegate {
+                sessionFailureStage = null;
+                sessionFailureKind = null;
+                bool isManaged = File.Exists(ConfigPath) && latestStatus != null && latestStatus.schedule_enabled;
+                if (isManaged)
+                    await Execute("正在运行日常", () => RunDailyNow(), true);
+                else
+                    await Execute("正在准备托管", EnableManaged, true);
+            };
             controlsDuringIdle.Add(failureRunNowButton);
             btnRow.Controls.Add(failureRunNowButton);
 
@@ -1268,7 +1276,8 @@ namespace MaaAutomatesDailies
                 if (failureActionMode == "open_emulator")
                 {
                     failurePrimaryButton.Text = "打开模拟器";
-                    failureRunNowButton.Visible = File.Exists(ConfigPath);
+                    failureRunNowButton.Text = "重试";
+                    failureRunNowButton.Visible = !String.Equals(activeFailureStage, "Shutdown", StringComparison.OrdinalIgnoreCase);
                 }
                 else if (failureActionMode == "login")
                 {
@@ -1325,7 +1334,7 @@ namespace MaaAutomatesDailies
                 {
                     if (String.Equals(latestStatus.schedule_mode, "logon", StringComparison.OrdinalIgnoreCase))
                     {
-                        managedStatusLabel.Text = "⏳ 开机后自动运行（每日 04:30 兜底）";
+                        managedStatusLabel.Text = "⏳ 开机后自动运行（每日 12:30 兜底）";
                     }
                     else
                     {
@@ -1584,8 +1593,9 @@ namespace MaaAutomatesDailies
             try
             {
                 string version = Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
+                string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                 var info = new ProcessStartInfo(Python, "-B -X utf8 " + Quote(Path.Combine(AppFolder, "diagnostics.py")) +
-                    " --version " + Quote(version)) {
+                    " --version " + Quote(version) + " --output-dir " + Quote(desktopDir)) {
                     WorkingDirectory = AppFolder,
                     UseShellExecute = false, CreateNoWindow = true,
                     RedirectStandardOutput = true, RedirectStandardError = true,
@@ -1688,7 +1698,11 @@ namespace MaaAutomatesDailies
                 else
                 {
                     historyLink.Text = "近七天记录  ·  " + parsed.summary;
-                    historyReport = "模拟器 " + index + "  ·  北京时间，每日 04:00 换游戏日\r\n\r\n" +
+                    var matchedDev = devices.Items.Cast<Device>().FirstOrDefault(d => d.index == index.Value);
+                    string emuHeader = (matchedDev != null && !String.IsNullOrWhiteSpace(matchedDev.name))
+                        ? matchedDev.name
+                        : "当前模拟器";
+                    historyReport = emuHeader + "  ·  北京时间，每日 04:00 换游戏日\r\n\r\n" +
                         (parsed.report ?? "").Replace("\n", "\r\n");
                 }
                 RefreshHomeView();
@@ -1713,7 +1727,13 @@ namespace MaaAutomatesDailies
         private string[] SettingsValues()
         {
             int? index = CurrentIndex();
-            return new[] { maa.Text, mumu.Text, index.HasValue ? index.Value.ToString(CultureInfo.InvariantCulture) : devices.Text, SelectedDailyTime() };
+            return new[] {
+                maa.Text, mumu.Text,
+                index.HasValue ? index.Value.ToString(CultureInfo.InvariantCulture) : devices.Text,
+                SelectedDailyTime(),
+                scheduleMode ?? "daily",
+                wakeToRun ? "1" : "0"
+            };
         }
 
         private void CheckLauncherUpdate(object sender, EventArgs e)
@@ -1734,7 +1754,8 @@ namespace MaaAutomatesDailies
                     StartUpdateCheck();
                     return;
                 }
-                if (!updateReady || busy || waitingForMumu || !Enabled || (advanced && ContainsFocus) ||
+                if (!updateReady || busy || waitingForMumu || waitingForLogin || editingTime || !Enabled ||
+                    (advanced && ContainsFocus) ||
                     (DateTime.UtcNow - lastInputUtc).TotalSeconds < 60 || !SettingsValues().SequenceEqual(savedSettings)) return;
 
                 // EOF is a normal user exit. Only this idle handoff authorizes reopening.
@@ -1972,11 +1993,34 @@ namespace MaaAutomatesDailies
                             using (var p = Process.Start(new ProcessStartInfo(cli, "control -v " + inst + " show_window") {
                                 UseShellExecute = false, CreateNoWindow = true
                             })) { if (p != null) p.WaitForExit(10000); }
+                            Thread.Sleep(2000);
                         });
+                        // Refresh running & Arknights installation status after launching the emulator
+                        if (!dialog.IsDisposed)
+                        {
+                            try
+                            {
+                                var refreshed = await Setup("detect", "--mumu", dir);
+                                if (!dialog.IsDisposed && refreshed != null && refreshed.instances != null && refreshed.instances.Length > 0)
+                                {
+                                    int keepIndex = item.Device.index;
+                                    FillInstances(refreshed.instances);
+                                    choices.Items.Clear();
+                                    int newSel = -1;
+                                    for (int i = 0; i < refreshed.instances.Length; i++)
+                                    {
+                                        choices.Items.Add(new PickerItem(refreshed.instances[i]));
+                                        if (refreshed.instances[i].index == keepIndex) newSel = i;
+                                    }
+                                    if (newSel >= 0) choices.SelectedIndex = newSel;
+                                }
+                            }
+                            catch (Exception) { }
+                        }
                         if (!dialog.IsDisposed)
                         {
                             previewNote.ForeColor = accent;
-                            previewNote.Text = "已尝试打开「" + item.Device.name + "」，确认后点继续托管。";
+                            previewNote.Text = "已尝试打开「" + item.Device.name + "」并刷新状态，确认后点继续托管。";
                         }
                     }
                     catch (Exception ex)
@@ -2226,7 +2270,7 @@ namespace MaaAutomatesDailies
 
             await EnsureEmulatorResolution(true);
             Step("mumu", scheduleMode == "logon"
-                ? "正在设置开机后自动运行（每日 04:30 兜底）…"
+                ? "正在设置开机后自动运行（每日 12:30 兜底）…"
                 : "正在设置每日 " + SelectedDailyTime() + " 自动运行…");
             await Schedule();
             return await ExecuteDailyLoop();
@@ -2268,7 +2312,10 @@ namespace MaaAutomatesDailies
         private async Task<string> FixResolutionAndRun()
         {
             await EnsureEmulatorResolution(false);
-            SaveConfig();
+            if (latestStatus == null || !latestStatus.schedule_enabled)
+                await Schedule();
+            else
+                SaveConfig();
             return await ExecuteDailyLoop();
         }
 
@@ -2383,7 +2430,7 @@ namespace MaaAutomatesDailies
             await Command(ps, new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                 "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) }, false, time, modeArg, wakeArg);
             return modeArg == "Logon"
-                ? "定时任务已设为开机后自动运行（每日 04:30 兜底）。"
+                ? "定时任务已设为开机后自动运行（每日 12:30 兜底）。"
                 : "定时任务已设为每日 " + time + (wakeArg ? "（允许唤醒电脑）。" : "。");
         }
 

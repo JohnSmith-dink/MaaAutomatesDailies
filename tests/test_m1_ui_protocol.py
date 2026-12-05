@@ -170,6 +170,13 @@ class DiagnosticsExportTests(unittest.TestCase):
             (state / "runs/mumu-0/2026-12-05/history.jsonl").write_text(
                 f'["2026-12-05T12:00:00+08:00","C:\\\\Users\\\\{secret_user}\\\\MAA"]\n', encoding="utf-8"
             )
+            (state / "runs/mumu-0/2026-12-05/notifications").mkdir(parents=True)
+            (state / "runs/mumu-0/2026-12-05/notifications/login-ticket.json").write_text(
+                '{"token":"secret-token-12345"}', encoding="utf-8"
+            )
+            (state / "runs/mumu-0/2026-12-05/notifications/login.sent").write_text("", encoding="utf-8")
+            (state / "runs/mumu-0/2026-12-05/resume.lock").write_text("", encoding="utf-8")
+            (state / "runs/mumu-0/2026-12-05/tasks.tmp").write_text("{}", encoding="utf-8")
             (state / "runs/mumu-0/2026-11-01/history.jsonl").write_text("old run\n", encoding="utf-8")
             (app / "config.local.json").write_text(
                 json.dumps({"maa_dir": f"C:\\Users\\{secret_user}\\MAA", "instance": 0}), encoding="utf-8"
@@ -179,7 +186,7 @@ class DiagnosticsExportTests(unittest.TestCase):
             now = datetime(2026, 12, 5, 14, 0, tzinfo=CST)
             archive = diagnostics.export_diagnostics(
                 output_dir=desktop, state_dir=state, app_dir=app,
-                launcher_version="0.10.0", now=now, username=secret_user, home=Path(f"C:/Users/{secret_user}")
+                launcher_version="0.14.1", now=now, username=secret_user, home=Path(f"C:/Users/{secret_user}")
             )
             self.assertTrue(archive.is_file())
             with zipfile.ZipFile(archive, "r") as zf:
@@ -190,6 +197,8 @@ class DiagnosticsExportTests(unittest.TestCase):
                 self.assertNotIn("logs/2026-12-01.log", names)
                 self.assertIn("runs/mumu-0/2026-12-05/history.jsonl", names)
                 self.assertNotIn("runs/mumu-0/2026-11-01/history.jsonl", names)
+                self.assertFalse(any("notifications" in n or "login-ticket" in n or n.endswith(".sent") for n in names))
+                self.assertFalse(any(n.endswith(".lock") or n.endswith(".tmp") for n in names))
                 self.assertIn("config/config.local.json", names)
                 self.assertIn("config/daily_tasks.json", names)
                 for member in names:

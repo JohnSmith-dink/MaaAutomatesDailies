@@ -27,7 +27,11 @@ TASK_LABELS = {
 
 
 PROFILE = Path(__file__).with_name("daily_tasks.json")
-FIGHT_SKIP_REASON = "1-7 还不能代理指挥，今天跳过了作战"
+BATTLE_PHASE_TASKS = {
+    "StartButton2", "BattleStart", "InBattle", "MissionCompleted",
+    "FightMissionFailed", "FightMissionFailedAndStop",
+    "OfflineConfirmAfterBattle", "ClickCornerAfterPRTS",
+}
 CONNECTION_ERRORS = {
     "Disconnect", "ConnectFailed", "UnsupportedResolution", "ResolutionError",
     "ResolutionChanged", "ScreencapFailed", "TouchModeNotAvailable",
@@ -211,12 +215,30 @@ def fight_stop_reason(code, info):
     return None
 
 
-def is_skippable_fight_failure(code, why=None):
-    if why in {"game went offline in battle", "could not recognize the battle result or return to the stage"}:
+def fight_skip_reason(tasks):
+    stage = ""
+    if isinstance(tasks, dict) and isinstance(tasks.get("Fight"), dict):
+        stage = str(tasks["Fight"].get("stage") or "").strip()
+    label = stage or "当前关卡"
+    return f"{label} 尚未解锁或还不能代理指挥，今天跳过了作战"
+
+
+def is_battle_phase_event(code, info):
+    if code not in (20001, 20003) or info.get("taskchain") != "Fight":
         return False
-    if why == "auto-deploy repeatedly failed":
-        return True
-    return code in (10000, 10004)
+    details = info.get("details")
+    if not isinstance(details, dict) or not isinstance(details.get("task"), str):
+        return False
+    task = details["task"].rsplit("@", 1)[-1]
+    return task in BATTLE_PHASE_TASKS
+
+
+def is_skippable_fight_failure(code, *, entered_battle=False, why=None):
+    # Only skip when Fight fails with TaskChainError (10000) before any battle starts
+    # (e.g., stage not unlocked or PRTS auto-deploy unavailable).
+    if why is not None or entered_battle:
+        return False
+    return code == 10000
 
 
 def run(args, parent_lost=None):
@@ -274,6 +296,8 @@ def run(args, parent_lost=None):
             if not isinstance(info, dict):
                 raise ValueError("Invalid callback payload")
             if code in (20001, 20003):
+                if is_battle_phase_event(code, info):
+                    events.put((20001, {"taskchain": "Fight", "entered_battle": True}))
                 reason = fight_stop_reason(code, info)
                 if reason:
                     events.put((code, {"taskchain": "Fight", "why": reason}))
@@ -308,6 +332,7 @@ def run(args, parent_lost=None):
         idle_since = None
         failed = set()
         hard_failed = set()
+        fight_entered_battle = False
         finished_this_run = set()
         next_probe = time.monotonic() + 150
         missed_probes = 0
@@ -358,11 +383,14 @@ def run(args, parent_lost=None):
                 save_completed(args.checkpoint, identity, completed, skipped=skipped)
                 emit(f"DONE {name}")
             elif code in (10000, 10004):
-                if name == "Fight" and name not in hard_failed and is_skippable_fight_failure(code):
-                    skipped["Fight"] = FIGHT_SKIP_REASON
+                if name == "Fight" and name not in hard_failed and is_skippable_fight_failure(
+                    code, entered_battle=fight_entered_battle
+                ):
+                    reason_text = fight_skip_reason(tasks)
+                    skipped["Fight"] = reason_text
                     finished_this_run.add("Fight")
                     save_completed(args.checkpoint, identity, completed, skipped=skipped)
-                    emit(f"SKIPPED Fight: {FIGHT_SKIP_REASON}")
+                    emit(f"SKIPPED Fight: {reason_text}")
                     continue
                 failed.add(name)
                 emit(f"FAILED {name}")
@@ -379,17 +407,15 @@ def run(args, parent_lost=None):
             elif code == 20000:
                 steps = ", ".join(str(step) for step in (info.get("first") or []))
                 emit(f"WARNING {name}: {info.get('what') or steps or info.get('subtask') or 'subtask error'}")
-            elif code in (20001, 20003) and name not in failed:
-                if name == "Fight" and is_skippable_fight_failure(code, info.get("why")):
-                    skipped["Fight"] = FIGHT_SKIP_REASON
-                    finished_this_run.add("Fight")
-                    save_completed(args.checkpoint, identity, completed, skipped=skipped)
-                    emit(f"SKIPPED Fight: {FIGHT_SKIP_REASON}")
+            elif code in (20001, 20003):
+                if info.get("entered_battle"):
+                    fight_entered_battle = True
                     continue
-                hard_failed.add(name)
-                failed.add(name)
-                skipped.pop(name, None)
-                emit(f"FAILED {name}: {info['why']}")
+                if name not in failed and info.get("why"):
+                    hard_failed.add(name)
+                    failed.add(name)
+                    skipped.pop(name, None)
+                    emit(f"FAILED {name}: {info['why']}")
             elif code == 3:
                 missing = (set(pending) - finished_this_run) | failed
                 if missing:

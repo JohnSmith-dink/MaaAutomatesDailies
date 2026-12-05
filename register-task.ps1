@@ -155,11 +155,11 @@ if ($existing) {
 if ($ScheduleMode -eq 'Logon') {
     $logonTrigger = New-ScheduledTaskTrigger -AtLogOn -User $userSid
     $logonTrigger.Delay = 'PT5M'
-    $fallbackAt = [DateTime]::Today.AddHours(4).AddMinutes(30)
+    $fallbackAt = [DateTime]::Today.AddHours(12).AddMinutes(30)
     $fallbackTrigger = New-ScheduledTaskTrigger -Daily -At $fallbackAt
     $fallbackTrigger.StartBoundary = $fallbackAt.ToString("yyyy-MM-dd'T'HH:mm:ss", [Globalization.CultureInfo]::InvariantCulture)
     $triggers = @($logonTrigger, $fallbackTrigger)
-    $summaryText = "at logon (5 min delay) with 04:30 daily fallback"
+    $summaryText = "at logon (5 min delay) with 12:30 daily fallback"
 } else {
     $dailyTrigger = New-ScheduledTaskTrigger -Daily -At $triggerAt
     # A timezone-free task boundary follows the Windows local clock after timezone changes.

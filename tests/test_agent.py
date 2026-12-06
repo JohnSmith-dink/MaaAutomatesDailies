@@ -1,0 +1,242 @@
+"""Chat assistant M0: local rules, tool validation, spending confirmation, one-off fights."""
+
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from agent import cli, intents
+from agent.session import Session
+from agent.stages import StageError, find_stage, normalize_stage
+from agent.tools import Action, ToolError, build_action
+from daily_notifications import DailyAttempt
+from maa_config import Settings
+import run_daily
+import run_history
+
+
+def idle_status(days=None, running=False):
+    info = {"running": running, "days": days or [{"status": "empty"}]}
+    return lambda: (info, "状态文本")
+
+
+class StageTests(unittest.TestCase):
+    def test_codes_and_aliases(self):
+        self.assertEqual(normalize_stage("1-7"), "1-7")
+        self.assertEqual(normalize_stage("ce-6"), "CE-6")
+        self.assertEqual(normalize_stage("１－７"), "1-7")
+        self.assertEqual(normalize_stage("狗粮"), "LS-6")
+        self.assertEqual(normalize_stage("pr-a-1"), "PR-A-1")
+        self.assertEqual(normalize_stage("H5-1"), "H5-1")
+
+    def test_rejects_unknown_stages(self):
+        for bad in ("CE-9", "AP-6", "abc", "", "1-7; rm", "99-1"):
+            with self.subTest(bad=bad), self.assertRaises(StageError):
+                normalize_stage(bad)
+
+    def test_finds_stage_in_sentence(self):
+        self.assertEqual(find_stage("帮我刷1-7用完理智"), "1-7")
+        self.assertEqual(find_stage("今天去打龙门币"), "CE-6")
+        self.assertIsNone(find_stage("帮我清日常"))
+        self.assertIsNone(find_stage("打10次"))
+
+
+class IntentTests(unittest.TestCase):
+    def parse(self, text):
+        return intents.parse(text)
+
+    def test_daily_status_stop(self):
+        self.assertEqual(self.parse("帮我清日常").tool, "run_daily")
+        self.assertEqual(self.parse("今天日常做完了吗").tool, "get_status")
+        self.assertEqual(self.parse("还剩多少理智").tool, "get_status")
+        self.assertEqual(self.parse("停").tool, "stop")
+        self.assertEqual(self.parse("别刷了").tool, "stop")
+
+    def test_fight_variants(self):
+        self.assertEqual(self.parse("刷1-7用完理智").args, {"stage": "1-7"})
+        self.assertEqual(self.parse("CE-6 打3次").args, {"stage": "CE-6", "times": 3})
+        self.assertEqual(self.parse("刷十二次狗粮").args, {"stage": "LS-6", "times": 12})
+        self.assertEqual(self.parse("吃2瓶药刷1-7").args, {"stage": "1-7", "medicine": 2})
+        self.assertEqual(self.parse("碎一颗石头刷1-7").args, {"stage": "1-7", "stone": 1})
+        self.assertEqual(self.parse("刷1-7，不吃药不碎石").args, {"stage": "1-7"})
+
+    def test_asks_for_missing_amounts(self):
+        self.assertIsInstance(self.parse("吃药刷1-7"), intents.Reply)
+        self.assertIsInstance(self.parse("碎石刷1-7"), intents.Reply)
+
+    def test_unmatched_goes_to_model(self):
+        self.assertIsNone(self.parse("今天天气怎么样"))
+        self.assertIsNone(self.parse(""))
+
+    def test_daily_and_fight_together_asks_to_split(self):
+        self.assertIsInstance(self.parse("清完日常再刷1-7"), intents.Reply)
+
+    def test_chinese_numbers(self):
+        for text, value in (("三", 3), ("十", 10), ("十二", 12), ("二十", 20), ("两", 2), ("一百零五", 105)):
+            with self.subTest(text=text):
+                self.assertEqual(intents.cn_number(text), value)
+
+
+class ToolTests(unittest.TestCase):
+    def test_fight_command(self):
+        action = build_action("fight", {"stage": "1-7", "times": 3})
+        self.assertFalse(action.needs_confirmation)
+        self.assertEqual(action.command(), ["run_daily.py", "--fight", "1-7", "--times", "3"])
+
+    def test_spending_needs_confirmation_before_command(self):
+        action = build_action("fight", {"stage": "1-7", "stone": 1})
+        self.assertTrue(action.needs_confirmation)
+        with self.assertRaises(ToolError):
+            action.command()
+        action.confirmed = True
+        self.assertEqual(action.command(), ["run_daily.py", "--fight", "1-7", "--stone", "1", "--confirm-sanity-items"])
+
+    def test_rejects_bad_calls(self):
+        for tool, args in (("shell", {}), ("fight", {"stage": "1-7", "times": 0}),
+                           ("fight", {"stage": "1-7", "times": True}), ("fight", {"stage": "1-7", "stone": "3"}),
+                           ("fight", {"stage": "1-7", "medicine": -1}), ("fight", {"stage": "1-7", "series": 6}),
+                           ("run_daily", {"stage": "1-7"}), ("fight", {"stage": "--confirm-sanity-items"})):
+            with self.subTest(tool=tool, args=args), self.assertRaises(ToolError):
+                build_action(tool, args)
+
+
+class SessionTests(unittest.TestCase):
+    def test_daily_starts_run(self):
+        out = Session(status=idle_status()).handle({"type": "user", "text": "帮我清日常"})
+        self.assertEqual(out[0], {"type": "run", "args": ["run_daily.py"], "summary": "清日常"})
+
+    def test_daily_already_done(self):
+        session = Session(status=idle_status(days=[{"status": "done"}]))
+        out = session.handle({"type": "user", "text": "清日常"})
+        self.assertEqual([m["type"] for m in out], ["reply"])
+
+    def test_unconfigured_does_not_start(self):
+        session = Session(status=lambda: ({"error": "还没有完成设置。"}, "还没有完成设置。"))
+        self.assertEqual(session.handle({"type": "user", "text": "清日常"}), [{"type": "reply", "text": "还没有完成设置。"}])
+
+    def test_busy_refuses_new_run(self):
+        out = Session(status=idle_status(running=True)).handle({"type": "user", "text": "刷1-7"})
+        self.assertEqual([m["type"] for m in out], ["reply"])
+
+    def test_confirmation_flow(self):
+        session = Session(status=idle_status())
+        out = session.handle({"type": "user", "text": "吃2瓶药刷1-7"})
+        self.assertEqual(out[0]["type"], "confirm_request")
+        self.assertIn("2 瓶理智药", out[0]["text"])
+        wrong = session.handle({"type": "confirm", "id": "guess", "accept": True})
+        self.assertEqual([m["type"] for m in wrong], ["reply"])
+        # A wrong id also spends the pending confirmation.
+        again = session.handle({"type": "confirm", "id": out[0]["id"], "accept": True})
+        self.assertEqual([m["type"] for m in again], ["reply"])
+
+    def test_confirm_accept_and_single_use(self):
+        session = Session(status=idle_status())
+        request = session.handle({"type": "user", "text": "碎1颗石头刷CE-6"})[0]
+        ran = session.handle({"type": "confirm", "id": request["id"], "accept": True})
+        self.assertEqual(ran[0]["args"][-1], "--confirm-sanity-items")
+        replay = session.handle({"type": "confirm", "id": request["id"], "accept": True})
+        self.assertEqual([m["type"] for m in replay], ["reply"])
+
+    def test_new_message_drops_pending_and_reject(self):
+        session = Session(status=idle_status())
+        request = session.handle({"type": "user", "text": "吃1瓶药刷1-7"})[0]
+        session.handle({"type": "user", "text": "状态"})
+        late = session.handle({"type": "confirm", "id": request["id"], "accept": True})
+        self.assertEqual([m["type"] for m in late], ["reply"])
+        request = session.handle({"type": "user", "text": "吃1瓶药刷1-7"})[0]
+        no = session.handle({"type": "confirm", "id": request["id"], "accept": False})
+        self.assertEqual([m["type"] for m in no], ["reply"])
+
+    def test_model_cannot_skip_confirmation(self):
+        session = Session(status=idle_status(), llm=lambda text, s: ("fight", {"stage": "1-7", "stone": 5}))
+        out = session.handle({"type": "user", "text": "随便帮我打点什么"})
+        self.assertEqual(out[0]["type"], "confirm_request")
+
+    def test_stop_and_status_and_garbage(self):
+        session = Session(status=idle_status())
+        self.assertEqual(session.handle({"type": "user", "text": "停"})[0], {"type": "stop"})
+        self.assertEqual(session.handle({"type": "user", "text": "状态"})[0]["text"], "状态文本")
+        self.assertEqual(session.handle(None)[0]["type"], "reply")
+        self.assertIn("还没听懂", session.handle({"type": "user", "text": "讲个笑话"})[0]["text"])
+
+
+class StatusTextTests(unittest.TestCase):
+    def test_describe(self):
+        from agent.status import describe
+        text = describe({"running": False, "days": [{"status": "failed", "failure_stage": "Emulator"}],
+                         "fights": [{"stage": "1-7", "times": 2, "finished_at": "2026-12-06T21:05:00+08:00",
+                                     "skipped": ""}],
+                         "scheduled": True, "schedule_enabled": True, "schedule_time": "08:00",
+                         "fight_plan": "resource"})
+        self.assertIn("启动或连接 MuMu", text)
+        self.assertIn("单独刷了 1-7（2 次），21:05 完成", text)
+        self.assertIn("08:00（已开启）", text)
+        self.assertIn("按星期刷资源本", text)
+        self.assertEqual(describe({"error": "x"}), "x")
+
+
+class CliTests(unittest.TestCase):
+    def test_json_lines(self):
+        source = io.StringIO('{"type":"user","text":"刷1-7打2次"}\nnot json\n')
+        sink = io.StringIO()
+        cli.json_lines(Session(status=idle_status()), source, sink)
+        lines = [json.loads(line) for line in sink.getvalue().splitlines()]
+        self.assertEqual(lines[0]["args"], ["run_daily.py", "--fight", "1-7", "--times", "2"])
+        self.assertEqual(lines[-1]["type"], "reply")
+
+
+class FightRunnerTests(unittest.TestCase):
+    def test_profile_and_gate(self):
+        profile = run_daily.fight_profile("1-7", 3)
+        self.assertEqual(profile["Fight"], {"stage": "1-7", "medicine": 0, "stone": 0,
+                                            "medicine_expire_days": 0, "series": 1, "times": 3})
+        self.assertEqual(list(profile), ["StartUp", "Fight"])
+        self.assertEqual(run_daily.fight_profile("ce-6")["Fight"]["series"], 0)
+        with self.assertRaises(run_daily.SanityItemsNotConfirmed):
+            run_daily.fight_profile("1-7", stone=1)
+        self.assertEqual(run_daily.fight_profile("1-7", stone=1, allow_sanity_items=True)["Fight"]["stone"], 1)
+        for bad in ({"stage": "1-7; x"}, {"stage": "1-7", "times": 0}, {"stage": "1-7", "medicine": 100}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                run_daily.fight_profile(bad.pop("stage"), bad.pop("times", None), **bad)
+
+    def test_run_fight_keeps_daily_history_clean(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings = Settings(root / "maa", root / "mumu", "0")
+            attempt = DailyAttempt("2026-12-06", settings=settings)
+            seen = {}
+
+            def fake_run_module(script, args, attempt=None, *, note=None):
+                seen["args"] = [str(a) for a in args]
+                note("开始作战")
+                checkpoint = Path(args[args.index("--checkpoint") + 1])
+                checkpoint.write_text(json.dumps({"completed": ["StartUp", "Fight"], "queue_complete": True}),
+                                      encoding="utf-8")
+
+            with patch.object(run_daily, "STATE", root), \
+                    patch.object(run_daily, "prepare_device", return_value=("adb", "127.0.0.1:16384", {}, False)) as prep, \
+                    patch.object(run_daily, "run_module", side_effect=fake_run_module), \
+                    patch.object(run_daily, "emit_progress"):
+                result = run_daily.run_fight("1-7", 2, attempt=attempt)
+            self.assertEqual(result["stage"], "1-7")
+            self.assertIn("custom", seen["args"])
+            profile = json.loads(Path(seen["args"][seen["args"].index("--tasks") + 1]).read_text(encoding="utf-8"))
+            self.assertEqual(profile["Fight"]["times"], 2)
+            self.assertIsNotNone(prep.call_args.kwargs["note"])
+            day = root / "runs" / "mumu-0" / "2026-12-06"
+            self.assertFalse((day / "history.jsonl").exists())
+            self.assertFalse((day / "success.json").exists())
+            self.assertEqual(run_history.day_status(root, "0", "2026-12-06")["status"], "empty")
+            fights = run_history.fight_results(root, "0", "2026-12-06")
+            self.assertEqual(len(fights), 1)
+            self.assertEqual(fights[0]["last_event"], "作战完成：1-7 ×2")
+
+    def test_cli_requires_fight_for_fight_options(self):
+        with patch("sys.argv", ["run_daily.py", "--stone", "1"]), self.assertRaises(SystemExit):
+            run_daily.main()
+
+
+if __name__ == "__main__":
+    unittest.main()

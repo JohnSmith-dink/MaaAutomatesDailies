@@ -189,7 +189,10 @@ def start_emulator(settings=None, *, restart=False):
     raise DeviceBootTimeout(f"MuMu did not finish booting within five minutes ({last_error}).")
 
 
-def run_module(script, arguments, attempt=None):
+def run_module(script, arguments, attempt=None, *, note=None):
+    if note is None:
+        def note(text):
+            record(STATE, attempt, text)
     python = Path(sys.executable).with_name("python.exe")
     command = [python, "-B", "-u", "-X", "utf8", ROOT / script, *arguments]
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
@@ -213,9 +216,9 @@ def run_module(script, arguments, attempt=None):
                     event, task, detail = match.groups()
                     if event == "START":
                         active_task = task
-                        record(STATE, attempt, "开始" + STAGES[task])
+                        note("开始" + STAGES[task])
                     elif event == "SKIPPED":
-                        record(STATE, attempt, detail or ("跳过了" + STAGES[task]))
+                        note(detail or ("跳过了" + STAGES[task]))
                         if task == active_task:
                             active_task = None
                     elif event == "FAILED" and failed_task is None:
@@ -367,6 +370,70 @@ def finish_shutdown(marker, result, settings):
     LOG.info("MAA worker exited and MuMu instance %s is off.", settings.instance)
 
 
+def prepare_device(settings, attempt, check, *, checkpoint=None, start_note="开始日常，检查版本", note=None):
+    """Update MAA, boot MuMu, check the game and bring it to landscape.
+
+    Shared by the daily routine and one-off fights. Returns (adb, serial, game, recovered).
+    note() receives history lines; it defaults to the daily journal.
+    """
+    if note is None:
+        def note(text):
+            record(STATE, attempt, text)
+    day = attempt.day
+    attempt.stage = "Maa"
+    emit_progress("maa", "正在检查 MAA 更新", state_dir=STATE, persist=not check)
+    LOG.info("Checking the official MAA stable release and resources.")
+    if not check:
+        note(start_note)
+    run_module("maa_update.py", ["--install", settings.maa_dir] + (["--check"] if check else []), attempt, note=note)
+    if not check:
+        ensure_idle()
+    attempt.stage = "Emulator"
+    emit_progress("mumu", "正在启动模拟器", state_dir=STATE, persist=not check)
+    recovered = False
+    try:
+        adb, serial = start_emulator(settings)
+    except DeviceBootTimeout:
+        if check or day != game_day():
+            raise
+        recovered = True
+        note("MuMu 启动超时，正在重启此实例")
+        emit_progress("mumu", "模拟器启动超时，正在重启", state_dir=STATE, persist=True)
+        adb, serial = start_emulator(settings, restart=True)
+    attempt.stage = "Game"
+    emit_progress("game", "正在检查游戏版本", state_dir=STATE, persist=not check)
+    LOG.info("Checking the Hypergryph Android client.")
+    game = ensure_game(adb, serial, check_only=check, work_dir=STATE / "downloads")
+    LOG.info("Arknights client: %s", json.dumps(game, ensure_ascii=False))
+    if game["action"] == "install_required":
+        LOG.info("当前实例尚未安装明日方舟官服，运行日常时将从鹰角官网下载。")
+    if game["action"] == "installed":
+        bring_game_to_front(adb, serial)
+        raise LoginRequired("明日方舟官服已安装。请在 MuMu 中完成首次资源下载和账号登录，进入游戏首页后继续。")
+    if not check:
+        try:
+            verify_resources(adb, serial, game["resource_version"])
+        except (RuntimeError, ValueError, KeyError) as exc:
+            # An old session left at the home screen needs to pass the game's
+            # update screen again. StartUp launches the game after this stop.
+            if isinstance(exc, ResourceDownloadInProgress):
+                LOG.info("Waiting for the current game resource download.")
+            else:
+                LOG.info("Reopening Arknights to refresh its resources (%s).", exc)
+                adb_command(adb, serial, "shell", "am", "force-stop", PACKAGE)
+            if checkpoint is not None and checkpoint.is_file():
+                progress = json.loads(checkpoint.read_text(encoding="utf-8"))
+                progress["queue_complete"] = False
+                write_json(checkpoint, progress)
+        attempt.stage = "StartUp"
+        try:
+            open_game(adb, serial)
+        except ResolutionMismatchError:
+            attempt.stage = "Resolution"
+            raise
+    return adb, serial, game, recovered
+
+
 def run(check, attempt=None, *, profile_digest=None):
     if attempt is None:
         attempt = DailyAttempt(game_day())
@@ -383,58 +450,8 @@ def run(check, attempt=None, *, profile_digest=None):
         attempt.stage = "Shutdown"
         finish_shutdown(marker, json.loads(marker.read_text(encoding="utf-8")), settings)
         return
-    attempt.stage = "Maa"
-    emit_progress("maa", "正在检查 MAA 更新", state_dir=STATE, persist=not check)
-    LOG.info("Checking the official MAA stable release and resources.")
-    if not check:
-        record(STATE, attempt, "开始日常，检查版本")
-    run_module("maa_update.py", ["--install", settings.maa_dir] + (["--check"] if check else []), attempt)
-    if not check:
-        ensure_idle()
-    attempt.stage = "Emulator"
-    emit_progress("mumu", "正在启动模拟器", state_dir=STATE, persist=not check)
-    recovered = False
-    try:
-        adb, serial = start_emulator(settings)
-    except DeviceBootTimeout:
-        if check or day != game_day():
-            raise
-        recovered = True
-        record(STATE, attempt, "MuMu 启动超时，正在重启此实例")
-        emit_progress("mumu", "模拟器启动超时，正在重启", state_dir=STATE, persist=True)
-        adb, serial = start_emulator(settings, restart=True)
-    attempt.stage = "Game"
-    emit_progress("game", "正在检查游戏版本", state_dir=STATE, persist=not check)
-    LOG.info("Checking the Hypergryph Android client.")
-    game = ensure_game(adb, serial, check_only=check, work_dir=STATE / "downloads")
-    LOG.info("Arknights client: %s", json.dumps(game, ensure_ascii=False))
-    if game["action"] == "install_required":
-        LOG.info("当前实例尚未安装明日方舟官服，运行日常时将从鹰角官网下载。")
-    if game["action"] == "installed":
-        bring_game_to_front(adb, serial)
-        raise LoginRequired("明日方舟官服已安装。请在 MuMu 中完成首次资源下载和账号登录，进入游戏首页后继续。")
     checkpoint = folder / "tasks.json"
-    if not check:
-        try:
-            verify_resources(adb, serial, game["resource_version"])
-        except (RuntimeError, ValueError, KeyError) as exc:
-            # An old session left at the home screen needs to pass the game's
-            # update screen again. StartUp launches the game after this stop.
-            if isinstance(exc, ResourceDownloadInProgress):
-                LOG.info("Waiting for the current game resource download.")
-            else:
-                LOG.info("Reopening Arknights to refresh its resources (%s).", exc)
-                adb_command(adb, serial, "shell", "am", "force-stop", PACKAGE)
-            if checkpoint.is_file():
-                progress = json.loads(checkpoint.read_text(encoding="utf-8"))
-                progress["queue_complete"] = False
-                write_json(checkpoint, progress)
-        attempt.stage = "StartUp"
-        try:
-            open_game(adb, serial)
-        except ResolutionMismatchError:
-            attempt.stage = "Resolution"
-            raise
+    adb, serial, game, recovered = prepare_device(settings, attempt, check, checkpoint=checkpoint)
     args = ["--maa-dir", settings.maa_dir, "--adb", adb, "--serial", serial,
             "--client-type", "Official", "--checkpoint", checkpoint, "--parent-pid", str(os.getpid()),
             "--game-day", day]
@@ -487,6 +504,95 @@ def run(check, attempt=None, *, profile_digest=None):
         attempt.stage = "Shutdown"
         finish_shutdown(marker, result, settings)
         LOG.info("Daily routine completed for %s.", day)
+
+
+FIGHT_STAGE_PATTERN = re.compile(r"[A-Z0-9]{1,4}(?:-[A-Z0-9]{1,3}){1,2}")
+MAX_FIGHT_TIMES = 999
+MAX_SANITY_ITEMS = 99
+
+
+class SanityItemsNotConfirmed(ValueError):
+    """Raised when a one-off fight asks for Originite Prime or potions without confirmation."""
+
+
+def fight_profile(stage, times=None, *, medicine=0, stone=0, use_expiring_medicine=False,
+                  allow_sanity_items=False):
+    """Build a StartUp + Fight profile for one-off fights.
+
+    The safety rule lives here, not in any prompt: spending Originite Prime or
+    ordinary potions needs allow_sanity_items, which only an explicit user
+    confirmation sets.
+    """
+    stage = str(stage or "").strip().upper()
+    if not FIGHT_STAGE_PATTERN.fullmatch(stage):
+        raise ValueError(f"无法识别的关卡名：{stage or '（空）'}")
+    if times is not None and not (isinstance(times, int) and 1 <= times <= MAX_FIGHT_TIMES):
+        raise ValueError(f"作战次数需在 1 到 {MAX_FIGHT_TIMES} 之间")
+    for label, value in (("理智药", medicine), ("源石", stone)):
+        if not (isinstance(value, int) and 0 <= value <= MAX_SANITY_ITEMS):
+            raise ValueError(f"{label}数量需在 0 到 {MAX_SANITY_ITEMS} 之间")
+    if (medicine or stone) and not allow_sanity_items:
+        raise SanityItemsNotConfirmed("使用理智药或源石需要先确认。")
+    fight = {"stage": stage, "medicine": medicine, "stone": stone,
+             "medicine_expire_days": 2 if use_expiring_medicine else 0}
+    # With a fixed count, one battle per run keeps "打3次" at exactly three battles.
+    if times is None:
+        fight["series"] = 0
+    else:
+        fight["series"] = 1
+        fight["times"] = times
+    return {"StartUp": {}, "Fight": fight}
+
+
+def fight_note(folder, text):
+    try:
+        with (folder / "history.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps([datetime.now(CST).isoformat(timespec="seconds"), text], ensure_ascii=False) + "\n")
+    except OSError as exc:
+        LOG.warning("Could not save fight history: %s", exc)
+
+
+def run_fight(stage, times=None, *, medicine=0, stone=0, allow_sanity_items=False, attempt=None):
+    """Fight one stage outside the daily queue. The emulator stays on afterwards."""
+    if attempt is None:
+        attempt = DailyAttempt(game_day())
+    settings = attempt.settings or load_config()
+    attempt.settings = settings
+    attempt.instance = settings.instance
+    profile = fight_profile(stage, times, medicine=medicine, stone=stone,
+                            use_expiring_medicine=settings.use_expiring_medicine,
+                            allow_sanity_items=allow_sanity_items)
+    stage = profile["Fight"]["stage"]
+    label = f"{stage} ×{times}" if times else f"{stage}（用完理智）"
+    folder = (STATE / "runs" / f"mumu-{settings.instance}" / attempt.day / "fights"
+              / datetime.now(CST).strftime("%H%M%S"))
+    folder.mkdir(parents=True, exist_ok=True)
+    tasks_file = folder / "profile.json"
+    write_json(tasks_file, profile)
+    checkpoint = folder / "tasks.json"
+    attempt.fight_folder = folder
+
+    def note(text):
+        fight_note(folder, text)
+
+    adb, serial, _game, _recovered = prepare_device(settings, attempt, False, start_note="开始作战：" + label,
+                                                    note=note)
+    args = ["--maa-dir", settings.maa_dir, "--adb", adb, "--serial", serial,
+            "--client-type", "Official", "--checkpoint", checkpoint, "--parent-pid", str(os.getpid()),
+            "--game-day", attempt.day, "--tasks", tasks_file, "--fight-plan", "custom"]
+    attempt.stage = "Tasks"
+    emit_progress("daily", "正在作战：" + label, state_dir=STATE, persist=True)
+    run_module("maa_run.py", args, attempt, note=note)
+    progress = json.loads(checkpoint.read_text(encoding="utf-8"))
+    if progress.get("queue_complete") is not True:
+        raise RuntimeError("MAA did not confirm completion of the fight.")
+    skipped = progress.get("skipped") if isinstance(progress.get("skipped"), dict) else {}
+    result = {"stage": stage, "times": times, "medicine": medicine, "stone": stone,
+              "finished_at": datetime.now(CST).isoformat(), "skipped": skipped.get("Fight", "")}
+    write_json(folder / "result.json", result)
+    note(("作战未进行：" + result["skipped"]) if result["skipped"] else "作战完成：" + label)
+    LOG.info("One-off fight finished: %s", json.dumps(result, ensure_ascii=False))
+    return result
 
 
 def reminder_settings(day, instance, token):
@@ -681,6 +787,42 @@ def configure_logging(day):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=handlers)
 
 
+def main_fight(args):
+    """Entry for one-off fights: same lock and logging as the daily run, no toast notifications."""
+    attempt = DailyAttempt(game_day())
+    try:
+        configure_logging(attempt.day)
+        with single_run():
+            try:
+                run_fight(args.fight, args.times, medicine=args.medicine, stone=args.stone,
+                          allow_sanity_items=args.confirm_sanity_items, attempt=attempt)
+            except Exception as exc:
+                login = isinstance(exc, LoginRequired)
+                if isinstance(exc, ValueError):
+                    LOG.error("%s", exc)
+                    emit_error("Fight", kind="invalid")
+                    return 1
+                if login:
+                    LOG.info("%s", exc)
+                    emit_error("Login", kind="login")
+                else:
+                    LOG.exception("One-off fight failed during %s.", attempt.stage)
+                    emit_error(attempt.stage, kind="failure")
+                folder = getattr(attempt, "fight_folder", None)
+                if folder is not None:
+                    fight_note(folder, "等待登录" if login else problem(attempt.stage, attempt.diagnostic + " " + str(exc)))
+                return 3 if login else 1
+            finally:
+                clear_active_run(state_dir=STATE)
+    except AlreadyRunning as exc:
+        LOG.warning("%s", exc)
+        return 2
+    except Exception:
+        LOG.exception("Could not initialize the one-off fight.")
+        return 1
+    return 0
+
+
 def main(*, installed=False):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -688,8 +830,18 @@ def main(*, installed=False):
     mode.add_argument("--resume-login", nargs=3, metavar=("GAME_DAY", "INSTANCE", "TICKET"),
                       help=argparse.SUPPRESS)
     mode.add_argument("--wait-login", action="store_true", help=argparse.SUPPRESS)
+    mode.add_argument("--fight", metavar="STAGE", help="Fight one stage outside the daily queue.")
+    parser.add_argument("--times", type=int, help="With --fight: number of battles (default: until sanity runs out).")
+    parser.add_argument("--medicine", type=int, default=0, help="With --fight: sanity potions to use.")
+    parser.add_argument("--stone", type=int, default=0, help="With --fight: Originite Prime to use.")
+    parser.add_argument("--confirm-sanity-items", action="store_true",
+                        help="With --fight: the user confirmed spending potions or Originite Prime.")
     parser.add_argument("--probe-file", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.fight is None and (args.times is not None or args.medicine or args.stone or args.confirm_sanity_items):
+        parser.error("--times, --medicine, --stone and --confirm-sanity-items need --fight")
+    if args.fight is not None:
+        return main_fight(args)
     attempt = DailyAttempt(game_day())
     check_launcher = False
     try:

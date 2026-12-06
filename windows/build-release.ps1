@@ -35,6 +35,9 @@ $publicFiles = @(
     'mad_progress.py', 'diagnostics.py', 'mirror_manifest.py', 'messages.json',
     'daily_tasks.json', 'config.example.json'
 )
+$agentFiles = @(
+    '__init__.py', 'cli.py', 'guard.py', 'intents.py', 'session.py', 'stages.py', 'status.py', 'tools.py'
+)
 
 function Get-VerifiedDownload($name, $url, $sha256) {
     $cached = Join-Path $downloads $name
@@ -57,6 +60,11 @@ try {
     [void][IO.Directory]::CreateDirectory($app)
     foreach ($file in $publicFiles) {
         Copy-Item -LiteralPath (Join-Path $project $file) -Destination $app
+    }
+    $agentDir = Join-Path $app 'agent'
+    [void][IO.Directory]::CreateDirectory($agentDir)
+    foreach ($file in $agentFiles) {
+        Copy-Item -LiteralPath (Join-Path (Join-Path $project 'agent') $file) -Destination $agentDir
     }
     Copy-Item -LiteralPath (Join-Path $project 'README.md') -Destination $package
     Copy-Item -LiteralPath (Join-Path $project 'LICENSE') -Destination $package

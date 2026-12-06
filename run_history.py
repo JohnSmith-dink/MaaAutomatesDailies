@@ -232,6 +232,35 @@ def is_run_active(state):
         return False
 
 
+def fight_results(state, instance, day):
+    """One-off fights of a game day, oldest first. They never count as the daily routine."""
+    root = Path(state) / "runs" / ("mumu-" + str(instance)) / day / "fights"
+    if not root.is_dir():
+        return []
+    results = []
+    for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+        result = read_json(folder / "result.json")
+        profile = read_json(folder / "profile.json")
+        fight = profile.get("Fight") if isinstance(profile.get("Fight"), dict) else {}
+        last = ""
+        journal = folder / "history.jsonl"
+        if journal.is_file():
+            lines = journal.read_text(encoding="utf-8", errors="replace").splitlines()
+            try:
+                last = str(json.loads(lines[-1])[1]) if lines else ""
+            except (TypeError, ValueError, IndexError):
+                last = ""
+        results.append({
+            "id": folder.name,
+            "stage": str(result.get("stage") or fight.get("stage") or ""),
+            "times": result.get("times", fight.get("times")),
+            "finished_at": str(result.get("finished_at") or ""),
+            "skipped": str(result.get("skipped") or ""),
+            "last_event": last,
+        })
+    return results
+
+
 def day_status(state, instance, day):
     folder = Path(state) / "runs" / ("mumu-" + instance) / day
     success = read_json(folder / "success.json")

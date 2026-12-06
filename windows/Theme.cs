@@ -226,6 +226,7 @@ namespace MaaAutomatesDailies
                     Foreground = foreground ?? TextSecondary,
                     FontFamily = UiFont,
                     FontSize = 11.5,
+                    TextWrapping = TextWrapping.Wrap,
                     VerticalAlignment = VerticalAlignment.Center
                 },
                 Foreground = foreground ?? TextSecondary,

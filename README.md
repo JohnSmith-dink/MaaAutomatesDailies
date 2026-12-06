@@ -2,12 +2,17 @@
 
 **MAD方舟日常托管（MaaAutomatesDailies）** 是一个 Windows 上的《明日方舟》国服日常托管工具。启动后，它会自动检查 MAA 和游戏更新，启动指定的 MuMu 模拟器，调用 MaaCore 跑完日常，再关闭模拟器。定时执行由 Windows 任务计划程序负责。
 
+- **国内直连官网（推荐）：[https://mad.kalts.it](https://mad.kalts.it)**（国内直连下载 · 界面预览 · 免登录问题反馈）
+- **GitHub Releases 备选下载**：[直接下载 Windows x64 安装程序（EXE）](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases/latest/download/MaaAutomatesDailies-windows-x64.exe) · [所有发布版本](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases/latest)
+
+![MAD方舟日常托管主界面](docs/screenshot-home.png)
+
 ## Windows 版
 
-**[直接下载 Windows x64 安装程序（EXE）](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases/latest/download/MaaAutomatesDailies-windows-x64.exe)**。适用于 64 位 Windows 10 / 11，内含 Python 运行环境。
+前往 **[https://mad.kalts.it](https://mad.kalts.it)**（国内直连）或 [GitHub Releases](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases/latest) 下载 `MaaAutomatesDailies-windows-x64.exe`。适用于 64 位 Windows 10 / 11，内含 Python 运行环境与零额外依赖的原生 WPF 界面。
 
 1. 双击下载的 `MaaAutomatesDailies-windows-x64.exe`。安装完成后会自动打开启动器，并在桌面和开始菜单创建 **MAD方舟日常托管** 快捷方式（若你手动删掉桌面快捷方式，后续自动更新不会再重新创建）。
-2. 选择自动运行方式：默认 **「开机后自动运行（推荐）」**（开机 5 分钟后自动执行，长期不关机则每天 **12:30** 兜底运行），也可以切换为 **「每天固定时间」**（可选「允许唤醒电脑执行」）。
+2. 选择自动运行方式：默认 **「开机后自动运行（推荐）」**（开机 5 分钟后自动执行，长期不关机则每天 **12:30** 兜底运行），也可以切换为 **「每天固定时间」**（可选「睡眠唤醒」）。
 3. 点击 **「开始托管」**。启动器会自动准备 MAA 和 MuMu、检查并将模拟器分辨率调整为 `1920×1080`、保存配置、登记计划任务，并立即跑今天的日常。当天已经完成的日常会自动跳过。
 
 首次使用时，启动器按本机情况继续：
@@ -15,24 +20,34 @@
 | 本机情况 | 需要你做什么 |
 | --- | --- |
 | 已有 MAA、MuMu，只有一个模拟器且游戏已登录 | 点「开始托管」即可。以后电脑开机登录或到点会自动执行。 |
-| 缺少 MAA 或 MuMu | MAA 会从官方发布页下载、校验并安装到 `%LOCALAPPDATA%\MAA-Daily\components\MAA`。缺少 MuMu 时，在弹出的网易官方向导中完成安装，保持启动器开着。检测到 MuMu 就绪后，托管会自动继续。 |
+| 缺少 MAA 或 MuMu | MAA 会优先从国内镜像（验签校验，异常自动回退 GitHub 官方源）下载并安装到 `%LOCALAPPDATA%\MAA-Daily\components\MAA`。缺少 MuMu 时，在弹出的网易官方向导中完成安装，保持启动器开着。检测到 MuMu 就绪后，托管会自动继续。 |
 | 有多个模拟器 | 只有一个模拟器装了明日方舟时会自动选中；有多个时启动器会列出名称、是否装了明日方舟及运行状态，并支持点「打开看看」确认对应窗口。选择后点「继续托管」即可，以后会记住这个选择。 |
 | 模拟器分辨率不是 1920×1080 | 启动器会弹窗询问是否自动改为 `1920×1080`（不影响游戏数据），同意后自动修改并继续。 |
-| 模拟器中还没有登录官服游戏 | 启动器会自动下载安装官服 APK 并弹出模拟器和游戏；启动器窗口内会显示游戏首页示意图与提示，在模拟器里登录、关掉公告并停在首页后会自动继续（也可点「我已经到首页了」立即检测）。 |
+| 模拟器中还没有登录官服游戏 | 启动器会自动下载安装官服 APK 并弹出模拟器和游戏；启动器窗口内会显示提示，在模拟器里登录、关掉公告并停在首页后会自动继续（也可点「我已经到首页了」立即检测）。 |
 
-默认使用现有理智刷 `1-7`；若所配关卡尚未解锁或无法代理指挥，会自动跳过作战并完成其余日常，首页与七天打卡条会用 `⚠` 标出说明。托管设好后，首页会显示今日状态、本周 7 天打卡条、「立即运行一次」和「修改运行时间 ›」（修改后自动保存并生效）。遇到问题时，首页会直接展示中文原因、处理建议与一键「导出诊断包」（脱敏打包至桌面，不上传任何数据）。「高级设置与日志」里可以手动选择目录、切换模拟器或查看详细日志。
+### 默认刷理智策略与资源安全
+
+托管设好后，点击首页右下角的 **「运行与刷图 ›」** 即可随时调整定时方式与理智作战目标：
+
+- **上次作战（默认）**：接着刷游戏里最近打过的关卡（含当期活动关）；若关卡不可用或活动已关服，自动回退刷 `1-7`。
+- **龙门币 / 经验**：按北京时间 04:00 换日后的星期自动轮换——周二/四/六/日刷龙门币 `CE-6`（不可用依次回退 `LS-6` → `1-7`），周一/三/五刷作战记录 `LS-6`（不可用回退 `1-7`）。
+- **固定 1-7**：消耗当前理智重复刷主线 `1-7`（适合攒固源岩）。
+- **48 小时临期理智药（默认关闭）**：勾选后自动吃掉 48 小时内快过期的理智药（`medicine_expire_days = 2`）。**所有内置方案均强制绝不碎源石（`stone = 0`）、绝不消耗普通非临期理智药（`medicine = 0`）。**
+- **老用户自定义配置零破坏**：如果你此前手动修改过 `daily_tasks.json` 中的 `Fight` 参数，启动器会自动识别为「自定义」模式并原样保留，直到你在界面中主动点选内置方案保存。
+
+若全部目标及回退关卡均尚未解锁或还不能代理指挥，会自动跳过作战并完成其余日常，首页与七天打卡条会用 `⚠` 标出说明。遇到问题时，首页会直接展示中文原因、处理建议、一键 **「导出诊断包」**（脱敏打包至桌面，不会自动上传）以及 **「问题反馈 ›」** 入口（直达 [https://mad.kalts.it/#feedback](https://mad.kalts.it/#feedback)）。「高级设置与日志」里可以手动选择目录、切换模拟器、打开日志目录或跳转「问题反馈 ›」。
 
 空闲时点 **×** 即可退出。检测、下载或日常执行期间点 **×**，会弹窗提示「日常还在进行中，关闭会中断本次运行」，默认「继续运行」。计划任务由 Windows 独立管理，关闭启动器后仍会按已设置的方式自动执行。
 
-安装版的程序目录是 `%LOCALAPPDATA%\Programs\MaaAutomatesDailies`。任务清单在程序目录下的 `app\daily_tasks.json`，本机路径和计划配置保存在 `app\config.local.json`。重装会保留这两个文件。
+安装版的程序目录是 `%LOCALAPPDATA%\Programs\MaaAutomatesDailies`。任务清单在程序目录下的 `app\daily_tasks.json`，本机路径、定时与刷图设置保存在 `app\config.local.json`。重装会保留这两个文件。
 
 ### 启动器自动更新
 
-从 **v0.6.0** 开始，安装版会在打开窗口时后台检查本仓库的最新正式版。保持窗口打开时，每 12 小时再查一次。使用安装版登记的计划任务也会在本次日常结束后检查，平时可以一直关着启动器。网络或校验失败时会继续使用当前版本。安装中断会记录到日志，后续检查会重试。
+安装版会在打开窗口时后台检查最新正式版（国内镜像优先，异常自动回退 GitHub 官方源）。保持窗口打开时，每 12 小时再查一次。使用安装版登记的计划任务也会在本次日常结束后检查，平时可以一直关着启动器。网络或校验失败时会继续使用当前版本。安装中断会记录到日志，后续检查会重试。
 
-发现新版后，程序会核对 GitHub 公布的安装包大小和 SHA-256，再静默覆盖安装。日常运行中、等待登录、修改时间或有未保存设置时会等候。空闲窗口更新后会自动重开。如果你自己关闭了窗口，或由后台计划触发更新，更新后窗口会保持关闭。原配置和计划方式会完整保留（老版本升级的固定时间用户会在首页看到一次切换为「开机后自动运行」的提示）。更新记录位于 `%LOCALAPPDATA%\MAA-Daily\launcher-updates\update.log`。
+发现新版后，程序会核对离线公钥验签后的清单与安装包大小、SHA-256，再静默覆盖安装。日常运行中、等待登录、修改设置或有未保存修改时会等候。空闲窗口更新后会自动重开。如果你自己关闭了窗口，或由后台计划触发更新，更新后窗口会保持关闭。原配置和计划方式会完整保留（老版本升级的固定时间用户会在首页看到一次切换为「开机后自动运行」的提示）。更新记录位于 `%LOCALAPPDATA%\MAA-Daily\launcher-updates\update.log`。
 
-从旧版本升级，只需覆盖安装新版即可。需要便携版时，可以在 [GitHub Releases](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases/latest) 下载以 `windows-x64.zip` 结尾的压缩包，完整解压后打开 `MaaAutomatesDailies.exe`。从旧便携版换到安装版时，可先关闭启动器，将旧目录中的 `app\config.local.json` 和自定义的 `app\daily_tasks.json` 复制到安装版的对应位置，再打开新版在「修改运行时间 ›」保存即可将 Windows 计划任务切换到新位置。
+从旧版本升级，只需覆盖安装新版即可。需要便携版时，可以在 [https://mad.kalts.it](https://mad.kalts.it) 或 [GitHub Releases](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases/latest) 下载以 `windows-x64.zip` 结尾的压缩包，完整解压后打开 `MaaAutomatesDailies.exe`。从旧便携版换到安装版时，可先关闭启动器，将旧目录中的 `app\config.local.json` 和自定义的 `app\daily_tasks.json` 复制到安装版的对应位置，再打开新版在 **「运行与刷图 ›」** 保存即可将 Windows 计划任务切换到新位置。
 
 从源码版迁移时，这两个 JSON 文件在原仓库根目录。迁移计划时，程序会核对旧任务的所有者、项目文件和启动命令。如果旧目录已被删除，请先在 Windows 任务计划程序中确认旧任务属于本项目，再手动移除并重新注册。
 
@@ -40,7 +55,7 @@
 
 准备一台已登录 Windows 的 x64 电脑，安装 **64 位 CPython 3.10 或更高的 3.x 版本**、MuMu 模拟器和 Windows x64 版 MAA。以下命令使用已实测的 Python 3.13。MuMu 的安装目录需要包含 `mumu-cli.exe` 和 `adb.exe`。脚本使用 Python 标准库、Windows 自带的 `curl.exe` 和 MAA 安装包里的 Python 接口。[MAA 下载](https://github.com/MaaAssistantArknights/MaaAssistantArknights/releases/latest) · [MuMu 官网](https://mumu.163.com/)
 
-脚本支持**鹰角官服安卓客户端**，会在目标实例缺少游戏时下载安装。把模拟器设为横屏 16:9，推荐 **1920×1080**。首次登录后，在游戏里确认 `1-7` 可以代理指挥。运行日常时请退出 MAA 桌面程序，让脚本独占该实例。[明日方舟官方下载](https://ak.hypergryph.com/download)
+脚本支持**鹰角官服安卓客户端**，会在目标实例缺少游戏时下载安装。把模拟器设为横屏 16:9，推荐 **1920×1080**。运行日常时请退出 MAA 桌面程序，让脚本独占该实例。[明日方舟官方下载](https://ak.hypergryph.com/download)
 
 ### 1. 填写本机路径
 
@@ -59,6 +74,8 @@ notepad config.local.json
 | `mumu_dir` | 同时包含 `mumu-cli.exe` 和 `adb.exe` 的目录，通常名为 `nx_main`。 |
 | `instance` | MuMu 多开实例的数字编号。用下面的命令列出所有实例，按名称找到目标编号。 |
 | `daily_time` | 可选。Windows 本地时间，使用 24 小时制字符串，例如 `"08:05"` 或 `"21:45"`。旧配置没有此项时使用 `"12:30"`。 |
+| `fight_plan` | 可选。`"last"`（上次作战，默认）、`"resource"`（龙门币/经验轮换）、`"1-7"`（固定 1-7）或 `"custom"`（沿用 `daily_tasks.json`）。 |
+| `use_expiring_medicine` | 可选。布尔值，默认 `false`；设为 `true` 时自动吃掉 48 小时内快过期的理智药（绝不动普通理智药与源石）。 |
 
 ```powershell
 $config = Get-Content -Raw -Encoding UTF8 .\config.local.json | ConvertFrom-Json
@@ -95,26 +112,26 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\register-task.ps1 -Dai
 
 | 顺序 | 行为 |
 | --- | --- |
-| 更新与唤醒 | 检查 MAA 官方稳定版、识别资源和任务补丁，校验 MAA 安装包的 SHA-256。再向鹰角查询游戏版本，必要时覆盖安装官方 APK，由游戏完成热更新。 |
+| 更新与唤醒 | 优先通过国内镜像（验签校验，异常自动回退 GitHub 官方源）检查 MAA 稳定版、识别资源和任务补丁，校验 SHA-256。再向鹰角查询游戏版本，必要时覆盖安装官方 APK，由游戏完成热更新。 |
 | 公开招募 | 最多招募 4 次，自动确认三星和四星，保留支援机械、资深和高级资深标签，不使用加急许可。 |
 | 基建 | 收取产出并换班，无人机用于贸易站订单。 |
-| 理智作战 | 用现有理智刷 `1-7`，普通理智药、临期理智药和源石的使用量均为零。 |
+| 理智作战 | 默认按「上次作战」刷最近打过的关卡（含活动关），战前不可用时自动回退刷 `1-7`；可在「运行与刷图 ›」切换为龙门币/经验本星期轮换或固定 `1-7`，并可选开启 48 小时临期理智药。内置方案绝不碎源石或消耗普通理智药。 |
 | 信用与领奖 | 访问好友，领取信用并购物，优先招聘许可；最后领取每日和每周任务奖励。 |
 | 收尾 | 核对游戏内资源版本，记录结果，退出 MAA 工作进程并关闭目标实例。有其他实例运行时保留 MuMu 启动器。 |
 
-要换关卡，编辑 [daily_tasks.json](daily_tasks.json) 的 `Fight.stage`。调整公招次数用 `Recruit.times`。脚本按这个文件里的顺序执行任务，和 MAA 桌面界面的勾选项相互独立。建议在当日任务开始前修改，续跑会核对设备和任务配置。[MAA 任务参数说明](https://docs.maa.plus/zh-cn/protocol/integration.html)
+如需更细粒度定制，也可直接编辑 [daily_tasks.json](daily_tasks.json)（例如调整公招次数 `Recruit.times` 或自定义作战参数）。脚本按这个文件里的顺序执行任务，和 MAA 桌面界面的勾选项相互独立。同一天修改刷图方案后再次运行，会自动保留当天已完成的其他日常任务并按新配置重试未完成的作战。[MAA 任务参数说明](https://docs.maa.plus/zh-cn/protocol/integration.html)
 
 ## 运行记录与续跑
 
 安装版首页的 **「近七天记录」** 显示当前 MuMu 实例今天最后一次有记录的活动。点开可查看最近七个游戏日的启动、任务进度、失败原因、完成与关停时间，窗口每 15 秒刷新。旧版留下的完成记录也能显示；同一天多个实例共用的旧日志无法区分时，只显示能归属到该实例的进度。没有记录的日期会标为「暂无运行记录」。
 
-MuMu 冷启动时可能暂时查不到刚启动的实例。启动器会等待实例就绪。在日常中遇到启动超时、连接中断或持续截不到画面，会尝试重启目标实例一次。恢复作业读取当天进度，并在连接故障后改用 ADB 触控。仍失败时保留记录并发出通知。GitHub 版本接口限流时，程序改从 MAA 官方稳定版清单和 GitHub 发布页核对版本和校验值。
+MuMu 冷启动时可能暂时查不到刚启动的实例。启动器会等待实例就绪。在日常中遇到启动超时、连接中断或持续截不到画面，会尝试重启目标实例一次。恢复作业读取当天进度，并在连接故障后改用 ADB 触控。仍失败时保留记录并发出通知。GitHub 版本接口限流时，程序改从国内镜像或 MAA 官方稳定版清单和 GitHub 发布页核对版本和校验值。
 
-Windows 会在电脑恢复可用后补跑错过的计划。如果要在睡眠中准点运行，可在 Windows 任务计划程序里为 `MAA-Arknights-Daily` 勾选「唤醒计算机运行此任务」。实际唤醒取决于硬件和接电、电池各自的电源策略；再次从启动器调整时间会保留这个选项。
+Windows 会在电脑恢复可用后补跑错过的计划。如果要在睡眠中准点运行，可在 **「运行与刷图 ›」** 切换为「每天固定时间」并勾选「睡眠时唤醒电脑执行」。实际唤醒取决于硬件和接电、电池各自的电源策略；再次从启动器调整时间会保留这个选项。
 
 ### 失败时的 Windows 通知
 
-Windows 安装版需要你登录或验证账号时，**点一下登录提醒**。从 v0.8.0 起，提醒会直接打开当时运行日常的 MuMu 实例和《明日方舟》。在游戏里完成验证，收起签到或公告弹窗，停在能看到「终端」入口的游戏首页即可。程序连续两次识别到首页后，会自动接着跑当天剩余任务。启动器可以一直关着。
+Windows 安装版需要你登录或验证账号时，**点一下登录提醒**。提醒会直接打开当时运行日常的 MuMu 实例和《明日方舟》。在游戏里完成验证，收起签到或公告弹窗，停在能看到「终端」入口的游戏首页即可。程序连续两次识别到首页后，会自动接着跑当天剩余任务。启动器可以一直关着。
 
 实例和游戏打开后，程序最多等 30 分钟。如果已经在首页却一直没有续跑，可切换到游戏的日间主题，让 MAA 的首页和终端模板都能匹配。超时会保留模拟器并再发一条登录提醒，方便有空时接着处理。提醒跟随原实例，在北京时间次日 04:00 换游戏日、当天日常完成或安装路径和任务配置改变后失效。关闭了 Windows 通知时，可以在对应实例中登录，再到启动器的「高级设置与日志」点「运行日常」。
 
@@ -152,17 +169,17 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\build-release.
 
 ## Code signing policy
 
-v0.9.0 的 Windows 安装程序尚未签名。项目已提交 SignPath Foundation 免费开源签名申请。拟签名的文件是本项目编译的启动器和安装程序。计划由维护者 JohnSmith-dink 审查发布代码、核对公开提交与构建产物，并逐次批准签名。[Windows 发布记录](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases) · [SignPath Foundation 的签名条件](https://signpath.org/terms)
+当前版本的 Windows 安装程序尚未签名。项目已提交 SignPath Foundation 免费开源签名申请。拟签名的文件是本项目编译的启动器和安装程序。计划由维护者 JohnSmith-dink 审查发布代码、核对公开提交与构建产物，并逐次批准签名。[Windows 发布记录](https://github.com/JohnSmith-dink/MaaAutomatesDailies/releases) · [SignPath Foundation 的签名条件](https://signpath.org/terms)
 
 ## 隐私与联网
 
-启动器在本机保存安装路径、定时时间、所选模拟器、运行日志和任务进度，通过本机 ADB 连接控制 MuMu。你在模拟器中的游戏界面登录。启动器不会向项目维护者发送账号凭据、日志或截图。
+启动器在本机保存安装路径、定时与刷图设置、所选模拟器、运行日志和任务进度，通过本机 ADB 连接控制 MuMu。你在模拟器中的游戏界面登录。启动器不会在后台向项目维护者自动发送账号凭据、日志或截图。
 
 官服游戏启动失败时，程序可在本机读取当前游戏界面的可访问性控件，判断是否需要重新登录。原始控件内容只在内存中使用。Windows 通知使用预设的处理建议，不包含账号、验证码或原始日志。
 
 点击登录提醒后，程序通过本机 ADB 读取该实例的当前画面，用 MAA 自带的首页模板识别游戏首页。等待期间的画面只在内存处理。账号、密码和验证码由你在游戏里输入。
 
-检查版本和下载更新时，启动器会按需访问 GitHub、MAA 资源服务和鹰角的官方服务器或 CDN。下载 MuMu 时会访问网易的下载服务。这些服务会收到来源 IP、请求的资源和 HTTP 请求头。游戏和模拟器自身的联网行为适用各自的隐私政策。[GitHub 隐私声明](https://docs.github.com/zh/site-policy/privacy-policies/github-general-privacy-statement) · [《明日方舟》隐私政策](https://user.hypergryph.com/protocol/plain/ak/privacy)
+检查版本和下载更新时，启动器会优先访问国内镜像站 `https://mad.kalts.it`（内置离线 RSA-4096 公钥验签清单并核对安装包 SHA-256，任意异常自动回退 GitHub 官方源），并按需访问 GitHub、MAA 资源服务和鹰角的官方服务器或 CDN；下载 MuMu 时会访问网易的下载服务。仅当你主动点击「导出诊断包」并手动在 [https://mad.kalts.it/#feedback](https://mad.kalts.it/#feedback) 提交反馈时，脱敏后的诊断包（已排除登录凭据、锁文件与临时文件）才会被上传用于排查。上述服务会收到来源 IP、请求的资源和 HTTP 请求头。游戏和模拟器自身的联网行为适用各自的隐私政策。[GitHub 隐私声明](https://docs.github.com/zh/site-policy/privacy-policies/github-general-privacy-statement) · [《明日方舟》隐私政策](https://user.hypergryph.com/protocol/plain/ak/privacy)
 
 ## 许可证
 

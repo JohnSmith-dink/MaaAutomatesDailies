@@ -15,7 +15,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.16.2.0")]
+[assembly: AssemblyVersion("0.17.0.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -34,6 +34,10 @@ namespace MaaAutomatesDailies
             if (args.Length > 0 && args[0] == "--smoke-test")
             {
                 return RunSmokeTest();
+            }
+            if (args.Length >= 2 && args[0] == "--export-readme-shot")
+            {
+                return RunExportReadmeShot(args[1]);
             }
 
             string location = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).ToUpperInvariant();
@@ -114,6 +118,23 @@ namespace MaaAutomatesDailies
             }
         }
 
+        private static int RunExportReadmeShot(string outputPath)
+        {
+            try
+            {
+                var app = new Application();
+                app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                int code = LauncherWindow.ExportReadmeScreenshot(outputPath);
+                app.Shutdown(code);
+                return code;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.ToString());
+                return 1;
+            }
+        }
+
         private static void OpenWhenReady()
         {
             try { using (Process.Start(UpdateCommand("OpenWhenReady"))) { } }
@@ -180,6 +201,8 @@ namespace MaaAutomatesDailies
         public string schedule_mode { get; set; }
         public bool wake_to_run { get; set; }
         public bool logon_prompt_dismissed { get; set; }
+        public string fight_plan { get; set; }
+        public bool use_expiring_medicine { get; set; }
     }
 
     internal sealed class StageMessage
@@ -211,6 +234,8 @@ namespace MaaAutomatesDailies
         public string schedule_time { get; set; }
         public string schedule_due { get; set; }
         public bool wake_to_run { get; set; }
+        public string fight_plan { get; set; }
+        public bool use_expiring_medicine { get; set; }
         public bool today_done { get; set; }
         public string today_finished_at { get; set; }
         public string today_warning { get; set; }

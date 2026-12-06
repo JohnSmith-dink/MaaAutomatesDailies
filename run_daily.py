@@ -44,7 +44,7 @@ import time
 from game_update import PACKAGE, ResourceDownloadInProgress, adb_command, ensure_game, verify_resources
 from daily_notifications import DailyAttempt, clear_resolved, notification_folder, notify_once
 from login_ticket import issue_ticket, valid_ticket
-from maa_config import STATE_DIR, Settings, load_config
+from maa_config import STATE_DIR, Settings, apply_fight_plan, effective_profile_digest, load_config
 from maa_run import DeviceConnectionError, needs_official_login
 from mad_progress import PREFIX as MAD_PREFIX, clear_active_run, emit_error, emit_event, emit_progress, gui_enabled
 from run_history import STAGES, problem, record
@@ -436,7 +436,12 @@ def run(check, attempt=None, *, profile_digest=None):
             attempt.stage = "Resolution"
             raise
     args = ["--maa-dir", settings.maa_dir, "--adb", adb, "--serial", serial,
-            "--client-type", "Official", "--checkpoint", checkpoint, "--parent-pid", str(os.getpid())]
+            "--client-type", "Official", "--checkpoint", checkpoint, "--parent-pid", str(os.getpid()),
+            "--game-day", day]
+    if settings.fight_plan:
+        args += ["--fight-plan", settings.fight_plan]
+    if settings.use_expiring_medicine:
+        args += ["--use-expiring-medicine"]
     if profile_digest is not None:
         if game_day() != day:
             raise InactiveLoginReminder("The game day ended before the daily queue resumed.")
@@ -494,7 +499,8 @@ def reminder_settings(day, instance, token):
         config = load_config()
     except (OSError, ValueError):
         return None
-    settings = Settings(config.maa_dir, config.mumu_dir, instance)
+    settings = Settings(config.maa_dir, config.mumu_dir, instance,
+                        config.fight_plan, config.use_expiring_medicine)
     folder = STATE / "runs" / ("mumu-" + instance) / day
     if (folder / "success.json").exists() or not valid_ticket(STATE, day, settings, token):
         return None
@@ -559,7 +565,15 @@ def resume_login(attempt, reminder):
         if time.monotonic() >= deadline:
             break
         if consecutive == 2:
-            digest = hashlib.sha256((ROOT / "daily_tasks.json").read_bytes()).hexdigest()
+            raw_bytes = (ROOT / "daily_tasks.json").read_bytes()
+            raw_tasks = json.loads(raw_bytes.decode("utf-8-sig"))
+            effective_tasks, _plan, fallback_stages, modified = apply_fight_plan(
+                raw_tasks,
+                configured_plan=settings.fight_plan,
+                use_expiring_medicine=settings.use_expiring_medicine,
+                day=attempt.day,
+            )
+            digest = effective_profile_digest(raw_bytes, effective_tasks, fallback_stages, modified=modified)
             if reminder_settings(*reminder) != settings:
                 raise InactiveLoginReminder("The login reminder expired before the daily routine resumed.")
             LOG.info("Confirmed the home screen. Resuming the daily queue for %s.", attempt.day)

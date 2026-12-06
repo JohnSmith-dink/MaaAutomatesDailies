@@ -13,6 +13,7 @@ import time
 import xml.etree.ElementTree as ET
 
 from game_update import PACKAGE
+from maa_config import VALID_FIGHT_PLANS, apply_fight_plan, current_game_day, effective_profile_digest
 from mad_progress import emit_progress
 
 TASK_LABELS = {
@@ -215,11 +216,22 @@ def fight_stop_reason(code, info):
     return None
 
 
-def fight_skip_reason(tasks):
+def fight_skip_reason(tasks, fallback_stages=()):
     stage = ""
     if isinstance(tasks, dict) and isinstance(tasks.get("Fight"), dict):
         stage = str(tasks["Fight"].get("stage") or "").strip()
-    label = stage or "当前关卡"
+    primary = stage or "上次作战"
+    tried = [primary]
+    for fb in fallback_stages or ():
+        fb_str = str(fb).strip()
+        if fb_str and fb_str not in tried:
+            tried.append(fb_str)
+    if len(tried) == 1:
+        label = tried[0]
+    elif len(tried) == 2:
+        label = f"{tried[0]}及 {tried[1]}"
+    else:
+        label = "、".join(tried[:-1]) + " 及 " + tried[-1]
     return f"{label} 尚未解锁或还不能代理指挥，今天跳过了作战"
 
 
@@ -245,13 +257,19 @@ def run(args, parent_lost=None):
     check_parent(parent_lost)
     folder = args.maa_dir.resolve(strict=True)
     profile_bytes = args.tasks.read_bytes()
-    profile_digest = hashlib.sha256(profile_bytes).hexdigest()
-    if args.expected_profile_sha256 and profile_digest != args.expected_profile_sha256:
-        raise ValueError("Daily profile changed after the login reminder was issued.")
-    tasks = json.loads(profile_bytes.decode("utf-8-sig"))
-    if not tasks or next(iter(tasks)) != "StartUp" or not all(
-            isinstance(value, dict) for value in tasks.values()):
+    raw_tasks = json.loads(profile_bytes.decode("utf-8-sig"))
+    if not raw_tasks or next(iter(raw_tasks)) != "StartUp" or not all(
+            isinstance(value, dict) for value in raw_tasks.values()):
         raise ValueError("The profile must start with StartUp and contain task parameter objects")
+    fight_plan = getattr(args, "fight_plan", None)
+    use_expiring = bool(getattr(args, "use_expiring_medicine", False))
+    day = getattr(args, "game_day", None) or current_game_day()
+    tasks, _active_plan, fallback_stages, modified = apply_fight_plan(
+        raw_tasks, configured_plan=fight_plan, use_expiring_medicine=use_expiring, day=day
+    )
+    profile_digest = effective_profile_digest(profile_bytes, tasks, fallback_stages, modified=modified)
+    if getattr(args, "expected_profile_sha256", None) and profile_digest != args.expected_profile_sha256:
+        raise ValueError("Daily profile changed after the login reminder was issued.")
     tasks["StartUp"].update(client_type=args.client_type, start_game_enabled=True)
     if "Fight" in tasks:
         tasks["Fight"]["client_type"] = args.client_type
@@ -261,12 +279,18 @@ def run(args, parent_lost=None):
     queue_complete = False
     if not args.check and args.checkpoint and args.checkpoint.exists():
         previous = json.loads(args.checkpoint.read_text(encoding="utf-8"))
-        if previous["identity"] != identity:
+        prev_identity = previous.get("identity")
+        if not isinstance(prev_identity, list) or prev_identity[:2] != identity[:2]:
             raise ValueError("Checkpoint device or profile differs. Use a separate checkpoint.")
-        completed.update(previous["completed"])
+        completed.update(previous.get("completed", []))
         if isinstance(previous.get("skipped"), dict):
             skipped.update(previous["skipped"])
         queue_complete = previous.get("queue_complete") is True
+        if prev_identity != identity:
+            if "Fight" in skipped:
+                skipped.pop("Fight", None)
+                queue_complete = False
+            save_completed(args.checkpoint, identity, completed, queue_complete=queue_complete, skipped=skipped)
     pending = {name: value for name, value in tasks.items()
                if name == "StartUp" or (name not in completed and name not in skipped)}
     if queue_complete and set(tasks).issubset(completed | set(skipped)):
@@ -333,6 +357,7 @@ def run(args, parent_lost=None):
         failed = set()
         hard_failed = set()
         fight_entered_battle = False
+        fight_needs_fallback = False
         finished_this_run = set()
         next_probe = time.monotonic() + 150
         missed_probes = 0
@@ -341,6 +366,103 @@ def run(args, parent_lost=None):
         active_label = "准备执行日常"
         active_index = 0
         last_progress = time.monotonic()
+
+        def run_fallback_stage(fb_stage):
+            nonlocal started, next_probe, missed_probes, last_progress
+            fb_fight = dict(tasks["Fight"])
+            fb_fight["stage"] = fb_stage
+            fb_fight["stone"] = 0
+            fb_fight["medicine"] = 0
+            fb_fight["medicine_expire_days"] = 2 if use_expiring else 0
+            fb_fight.pop("expiring_medicine", None)
+            fb_ids = {}
+            for fb_name, fb_params in (("StartUp", tasks["StartUp"]), ("Fight", fb_fight)):
+                tid = core.append_task(fb_name, fb_params)
+                if not tid:
+                    raise ValueError(f"MaaCore rejected the fallback {fb_name} task")
+                fb_ids[tid] = fb_name
+            check_parent(parent_lost)
+            emit(f"FALLBACK Fight: trying {fb_stage}")
+            emit_progress("daily", f"正在回退作战：{fb_stage}", persist=True)
+            if not core.start():
+                raise RuntimeError("MaaCore failed to start the fallback fight queue")
+            started = True
+            fb_idle_since = None
+            fb_entered_battle = False
+            fb_hard_failed = False
+            fb_failed = False
+            fb_skippable = False
+            fb_done = False
+            while True:
+                check_parent(parent_lost)
+                now_m = time.monotonic()
+                if now_m >= next_probe:
+                    missed_probes = 0 if screen_available(args.adb, args.serial) else missed_probes + 1
+                    if missed_probes >= 3:
+                        raise DeviceConnectionError("MaaCore error: ScreencapFailed (three failed device probes)")
+                    next_probe = now_m + (20 if missed_probes else 150)
+                if now_m - last_progress >= 8:
+                    emit_progress("daily", f"正在回退作战：{fb_stage}", persist=True)
+                    last_progress = now_m
+                try:
+                    fb_code, fb_info = events.get(timeout=0.25)
+                except Empty:
+                    if core.running():
+                        fb_idle_since = None
+                    elif fb_idle_since is None:
+                        fb_idle_since = time.monotonic()
+                    elif time.monotonic() - fb_idle_since > 10:
+                        raise RuntimeError("MaaCore stopped without reporting fallback queue completion")
+                    continue
+                fb_name = fb_ids.get(fb_info.get("taskid"), fb_info.get("taskchain", "unknown"))
+                if fb_code in (0, 1, 2):
+                    if fb_code == 2 and fb_info.get("what") in {"Disconnect", "ConnectFailed", "ScreencapFailed", "TouchModeNotAvailable"}:
+                        raise DeviceConnectionError(f"MaaCore error: {fb_info['what']}")
+                    raise RuntimeError(f"MaaCore error: {fb_info.get('what') or fb_code}")
+                if fb_code == 10001:
+                    next_probe = time.monotonic() + 150
+                    missed_probes = 0
+                elif fb_code == 10002 and fb_name == "Fight":
+                    if not fb_failed and not fb_skippable:
+                        fb_done = True
+                elif fb_code in (10000, 10004):
+                    if fb_name == "Fight" and not fb_hard_failed and is_skippable_fight_failure(
+                        fb_code, entered_battle=fb_entered_battle
+                    ):
+                        fb_skippable = True
+                        continue
+                    fb_failed = True
+                    emit(f"FAILED {fb_name}")
+                    if fb_name == "StartUp":
+                        details = fb_info.get("details", {})
+                        if (fb_code == 10000 and args.client_type == "Official" and isinstance(details, dict)
+                                and not details.get("error") and core.stop()):
+                            started = False
+                            check_parent(parent_lost)
+                            if needs_official_login(args.adb, args.serial):
+                                raise LoginRequired("官服客户端要求登录或验证账号。请在 MuMu 中完成后进入游戏首页，再继续日常。")
+                        raise RuntimeError("未能进入游戏首页。请检查是否需要登录、服务器是否维护，或游戏资源是否仍在下载。")
+                elif fb_code == 20000:
+                    steps = ", ".join(str(step) for step in (fb_info.get("first") or []))
+                    emit(f"WARNING {fb_name}: {fb_info.get('what') or steps or fb_info.get('subtask') or 'subtask error'}")
+                elif fb_code in (20001, 20003):
+                    if fb_info.get("entered_battle"):
+                        fb_entered_battle = True
+                        continue
+                    if not fb_failed and fb_info.get("why"):
+                        fb_hard_failed = True
+                        fb_failed = True
+                        emit(f"FAILED Fight: {fb_info['why']}")
+                elif fb_code == 3:
+                    started = False
+                    if fb_failed:
+                        raise RuntimeError("Daily tasks incomplete: Fight")
+                    if fb_done:
+                        return "done"
+                    if fb_skippable:
+                        return "skipped"
+                    raise RuntimeError("Daily tasks incomplete: Fight")
+
         while True:
             check_parent(parent_lost)
             now_mono = time.monotonic()
@@ -376,7 +498,7 @@ def run(args, parent_lost=None):
                 next_probe = time.monotonic() + 150
                 missed_probes = 0
             elif code == 10002 and name in pending:
-                if name in failed or name in skipped:
+                if name in failed or name in skipped or (name == "Fight" and fight_needs_fallback):
                     continue
                 completed.add(name)
                 finished_this_run.add(name)
@@ -386,6 +508,11 @@ def run(args, parent_lost=None):
                 if name == "Fight" and name not in hard_failed and is_skippable_fight_failure(
                     code, entered_battle=fight_entered_battle
                 ):
+                    if fallback_stages:
+                        fight_needs_fallback = True
+                        finished_this_run.add("Fight")
+                        emit(f"WARNING Fight: primary stage unavailable, queued fallback ({', '.join(fallback_stages)})")
+                        continue
                     reason_text = fight_skip_reason(tasks)
                     skipped["Fight"] = reason_text
                     finished_this_run.add("Fight")
@@ -417,9 +544,27 @@ def run(args, parent_lost=None):
                     skipped.pop(name, None)
                     emit(f"FAILED {name}: {info['why']}")
             elif code == 3:
+                started = False
                 missing = (set(pending) - finished_this_run) | failed
                 if missing:
                     raise RuntimeError("Daily tasks incomplete: " + ", ".join(sorted(missing)))
+                if fight_needs_fallback and fallback_stages:
+                    fb_succeeded = False
+                    for fb_stage in fallback_stages:
+                        outcome = run_fallback_stage(fb_stage)
+                        if outcome == "done":
+                            completed.add("Fight")
+                            skipped.pop("Fight", None)
+                            save_completed(args.checkpoint, identity, completed, skipped=skipped)
+                            emit("DONE Fight")
+                            emit(f"FALLBACK Fight succeeded on {fb_stage}")
+                            fb_succeeded = True
+                            break
+                    if not fb_succeeded:
+                        reason_text = fight_skip_reason(tasks, fallback_stages)
+                        skipped["Fight"] = reason_text
+                        save_completed(args.checkpoint, identity, completed, skipped=skipped)
+                        emit(f"SKIPPED Fight: {reason_text}")
                 save_completed(args.checkpoint, identity, completed, queue_complete=True, skipped=skipped)
                 success = True
                 emit("COMPLETE " + ", ".join(tasks))
@@ -443,6 +588,9 @@ def main():
     parser.add_argument("--adb", type=Path)
     parser.add_argument("--serial", default="")
     parser.add_argument("--tasks", type=Path, default=PROFILE)
+    parser.add_argument("--fight-plan", choices=list(VALID_FIGHT_PLANS), default=None)
+    parser.add_argument("--use-expiring-medicine", action="store_true")
+    parser.add_argument("--game-day", default=None)
     parser.add_argument("--expected-profile-sha256", help=argparse.SUPPRESS)
     parser.add_argument("--client-type", choices=["Official", "Bilibili"], default="Official")
     parser.add_argument("--touch-mode", choices=["minitouch", "adb"], default="minitouch")

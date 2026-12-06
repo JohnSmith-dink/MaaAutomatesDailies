@@ -8,7 +8,7 @@ import subprocess
 import sys
 from xml.etree import ElementTree
 
-from maa_config import STATE_DIR, load_config
+from maa_config import CONFIG_FILE, STATE_DIR, VALID_FIGHT_PLANS, load_config, resolve_fight_plan
 from mad_progress import read_active_run
 
 
@@ -275,10 +275,22 @@ def day_status(state, instance, day):
             "warning": "", "failure_stage": "", "failure_kind": ""}
 
 
-def launcher_status(state, instance, now, *, sched=None, running=None):
+def current_fight_settings(config_path=CONFIG_FILE, tasks_path=None):
+    tasks_file = Path(tasks_path) if tasks_path else Path(__file__).with_name("daily_tasks.json")
+    cfg = read_json(Path(config_path))
+    tasks = read_json(tasks_file)
+    raw_plan = cfg.get("fight_plan")
+    configured = raw_plan.strip().lower() if isinstance(raw_plan, str) and raw_plan.strip().lower() in VALID_FIGHT_PLANS else None
+    plan = resolve_fight_plan(configured, tasks)
+    use_expiring = cfg.get("use_expiring_medicine") is True
+    return plan, use_expiring
+
+
+def launcher_status(state, instance, now, *, sched=None, running=None, config_path=CONFIG_FILE, tasks_path=None):
     sched = sched if sched is not None else query_schedule_info(now)
     is_running = is_run_active(state) if running is None else bool(running)
     active = read_active_run(state_dir=state) if is_running else None
+    fight_plan, use_expiring = current_fight_settings(config_path=config_path, tasks_path=tasks_path)
     today = (now.astimezone(CST) - timedelta(hours=4)).date()
     valid_inst = bool(instance) and bool(re.fullmatch(r"0|[1-9][0-9]*", str(instance)))
     days = []
@@ -307,6 +319,8 @@ def launcher_status(state, instance, now, *, sched=None, running=None):
         "schedule_time": sched.get("time", ""),
         "schedule_due": sched.get("due", ""),
         "wake_to_run": bool(sched.get("wake_to_run", False)),
+        "fight_plan": fight_plan,
+        "use_expiring_medicine": use_expiring,
         "today_done": today_done,
         "today_finished_at": today_info.get("finished_at", ""),
         "today_warning": today_info.get("warning", ""),

@@ -54,6 +54,7 @@ namespace MaaAutomatesDailies
         private readonly TextBlock managedWarnText = new TextBlock();
         private readonly TextBlock managedNextLine1 = new TextBlock();
         private readonly TextBlock managedNextLine2 = new TextBlock();
+        private readonly TextBlock managedFightSummary = new TextBlock();
         private readonly TextBlock managedNoticeText = new TextBlock();
         private readonly Border managedUpgradeBlock = new Border { Visibility = Visibility.Collapsed };
         private readonly Grid managedRightNormal = new Grid();
@@ -66,6 +67,11 @@ namespace MaaAutomatesDailies
         private readonly SolidTileButton editDailyBtn;
         private readonly CompactTimePicker editTimePicker = new CompactTimePicker();
         private readonly CheckBox editWakeCheck;
+        private readonly SolidTileButton editFightLastBtn;
+        private readonly SolidTileButton editFightResourceBtn;
+        private readonly SolidTileButton editFight17Btn;
+        private readonly TextBlock editFightHint = new TextBlock();
+        private readonly CheckBox editExpiringCheck;
 
         // State 2: Unmanaged (Left 5 : Right 7)
         private readonly Grid panelUnmanaged = new Grid();
@@ -131,12 +137,15 @@ namespace MaaAutomatesDailies
         private string failureActionMode = "retry";
         private bool editingTime;
         private bool editModeIsLogon = true;
+        private string editFightPlan = "last";
         private bool waitingForLogin;
         private string loginProbeFile;
         private string scheduleMode = "logon";
         private bool wakeToRun;
         private bool logonPromptDismissed;
         private bool legacyFixedTimeConfig;
+        private string fightPlan = "last";
+        private bool useExpiringMedicine;
 
         private bool advanced, detectionStarted;
         private int? chosenInstance;
@@ -172,11 +181,16 @@ namespace MaaAutomatesDailies
 
             // Instantiate interactive tiles
             managedRunNowTile = new HeroSlabTile("立即运行", "手动触发一轮日常", "TERMINAL", Theme.RhodesBlue, 22.0);
-            managedEditBtn = new SolidTileButton("更改运行方式 ›", TileTone.Silver, true);
+            managedEditBtn = new SolidTileButton("运行与刷图 ›", TileTone.Silver, true);
             managedAdvBtn = new SolidTileButton("高级设置与日志 ▾", TileTone.CharcoalAux, true);
             editLogonBtn = new SolidTileButton("开机后自动运行", TileTone.RhodesBlue);
             editDailyBtn = new SolidTileButton("每天固定时间", TileTone.CharcoalMain);
             editWakeCheck = Theme.DarkCheckBox("睡眠时唤醒电脑执行", Theme.TextPrimary);
+            editFightLastBtn = new SolidTileButton("上次作战", TileTone.RhodesBlue);
+            editFightResourceBtn = new SolidTileButton("龙门币/经验", TileTone.CharcoalAux);
+            editFight17Btn = new SolidTileButton("固定 1-7", TileTone.CharcoalAux);
+            editExpiringCheck = Theme.DarkCheckBox("自动吃掉 48 小时内快过期的理智药（绝不动普通理智药与源石）", Theme.TextPrimary);
+            fightPlan = DetectDefaultFightPlan();
 
             startManagedTile = new HeroSlabTile("开始托管", "配置每日计划并立即清一次日常", "START", Theme.RhodesBlue, 22.0);
             wakeCheckBox = Theme.DarkCheckBox("睡眠唤醒", Brushes.White);
@@ -280,6 +294,13 @@ namespace MaaAutomatesDailies
             managedNextLine2.Margin = new Thickness(0, 3, 0, 0);
             managedNextLine2.TextWrapping = TextWrapping.Wrap;
             bottomLeft.Children.Add(managedNextLine2);
+
+            managedFightSummary.Foreground = Theme.TextMuted;
+            managedFightSummary.FontFamily = Theme.UiFont;
+            managedFightSummary.FontSize = 11.5;
+            managedFightSummary.Margin = new Thickness(0, 3, 0, 0);
+            managedFightSummary.TextWrapping = TextWrapping.Wrap;
+            bottomLeft.Children.Add(managedFightSummary);
 
             managedNoticeText.Foreground = Theme.RhodesBlue;
             managedNoticeText.FontFamily = Theme.UiFont;
@@ -415,26 +436,38 @@ namespace MaaAutomatesDailies
 
             // Inline editor replacing right column smoothly when editing
             managedRightEditor.Background = Theme.CharcoalMain;
-            managedRightEditor.Padding = new Thickness(16, 14, 16, 14);
+            managedRightEditor.Padding = new Thickness(14, 12, 14, 12);
             managedRightEditor.Effect = Theme.TileShadow();
             var edGrid = new Grid();
-            edGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            edGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            edGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            edGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            edGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // 0: title
+            edGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // 1: schedule section
+            edGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // 2: fight section
+            edGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // 3: spacer
+            edGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // 4: actions
 
             var edTitle = new TextBlock {
-                Text = "更改运行方式",
+                Text = "运行与刷图设置",
                 Foreground = Theme.TextPrimary,
                 FontFamily = Theme.UiFont,
-                FontSize = 15,
+                FontSize = 14.5,
                 FontWeight = FontWeights.Bold,
-                Margin = new Thickness(0, 0, 0, 12)
+                Margin = new Thickness(0, 0, 0, 8)
             };
             Grid.SetRow(edTitle, 0);
             edGrid.Children.Add(edTitle);
 
-            var modeBtns = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            // Group 1: Auto run schedule
+            var schedGroup = new StackPanel();
+            schedGroup.Children.Add(new TextBlock {
+                Text = "自动运行时间",
+                Foreground = Theme.TextSecondary,
+                FontFamily = Theme.UiFont,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 0, 5)
+            });
+
+            var modeBtns = new Grid { Margin = new Thickness(0, 0, 0, 6) };
             modeBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             modeBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
             modeBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -444,8 +477,7 @@ namespace MaaAutomatesDailies
             Grid.SetColumn(editDailyBtn, 2);
             modeBtns.Children.Add(editLogonBtn);
             modeBtns.Children.Add(editDailyBtn);
-            Grid.SetRow(modeBtns, 1);
-            edGrid.Children.Add(modeBtns);
+            schedGroup.Children.Add(modeBtns);
 
             var edDetail = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
             var timeRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -453,29 +485,71 @@ namespace MaaAutomatesDailies
                 Text = "每日运行时间",
                 Foreground = Theme.TextSecondary,
                 FontFamily = Theme.UiFont,
-                FontSize = 12,
+                FontSize = 11.5,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 10, 0)
+                Margin = new Thickness(0, 0, 8, 0)
             });
             timeRow.Children.Add(editTimePicker);
             edDetail.Children.Add(timeRow);
-            editWakeCheck.Margin = new Thickness(0, 10, 0, 0);
+            editWakeCheck.Margin = new Thickness(0, 6, 0, 0);
             edDetail.Children.Add(editWakeCheck);
             var logonNote = new TextBlock {
-                Text = "电脑开机 5 分钟后自动运行；如果当天一直未关机，则每日 12:30 兜底运行。",
+                Text = "开机 5 分钟后自动运行；不关机则每日 12:30 兜底。",
                 Foreground = Theme.TextSecondary,
                 FontFamily = Theme.UiFont,
-                FontSize = 12,
-                LineHeight = 19,
+                FontSize = 11,
+                LineHeight = 16,
                 TextWrapping = TextWrapping.Wrap
             };
             edDetail.Children.Add(logonNote);
             edDetail.Tag = new UIElement[] { timeRow, editWakeCheck, logonNote };
-            Grid.SetRow(edDetail, 2);
-            edGrid.Children.Add(edDetail);
+            schedGroup.Children.Add(edDetail);
             managedRightEditor.Tag = edDetail;
+            Grid.SetRow(schedGroup, 1);
+            edGrid.Children.Add(schedGroup);
 
-            var edActions = new Grid { Margin = new Thickness(0, 12, 0, 0) };
+            // Group 2: Fight target & expiring medicine
+            var fightGroup = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+            fightGroup.Children.Add(new TextBlock {
+                Text = "理智作战目标",
+                Foreground = Theme.TextSecondary,
+                FontFamily = Theme.UiFont,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 0, 5)
+            });
+
+            var fightBtns = new Grid();
+            fightBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            fightBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            fightBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            fightBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            fightBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            editFightLastBtn.Click += delegate { editFightPlan = "last"; SyncInlineEditor(); };
+            editFightResourceBtn.Click += delegate { editFightPlan = "resource"; SyncInlineEditor(); };
+            editFight17Btn.Click += delegate { editFightPlan = "1-7"; SyncInlineEditor(); };
+            Grid.SetColumn(editFightLastBtn, 0);
+            Grid.SetColumn(editFightResourceBtn, 2);
+            Grid.SetColumn(editFight17Btn, 4);
+            fightBtns.Children.Add(editFightLastBtn);
+            fightBtns.Children.Add(editFightResourceBtn);
+            fightBtns.Children.Add(editFight17Btn);
+            fightGroup.Children.Add(fightBtns);
+
+            editFightHint.Foreground = Theme.TextSecondary;
+            editFightHint.FontFamily = Theme.UiFont;
+            editFightHint.FontSize = 11;
+            editFightHint.LineHeight = 16;
+            editFightHint.TextWrapping = TextWrapping.Wrap;
+            editFightHint.Margin = new Thickness(0, 6, 0, 0);
+            fightGroup.Children.Add(editFightHint);
+
+            editExpiringCheck.Margin = new Thickness(0, 7, 0, 0);
+            fightGroup.Children.Add(editExpiringCheck);
+            Grid.SetRow(fightGroup, 2);
+            edGrid.Children.Add(fightGroup);
+
+            var edActions = new Grid { Margin = new Thickness(0, 10, 0, 0) };
             edActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             edActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
             edActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -487,11 +561,14 @@ namespace MaaAutomatesDailies
                 stateATimePicker.TimeString = editTimePicker.TimeString;
                 wakeToRun = !editModeIsLogon && (editWakeCheck.IsChecked == true);
                 wakeCheckBox.IsChecked = wakeToRun;
+                fightPlan = NormalizeFightPlan(editFightPlan);
+                useExpiringMedicine = (fightPlan != "custom") && (editExpiringCheck.IsChecked == true);
                 logonPromptDismissed = true;
                 legacyFixedTimeConfig = false;
                 CloseInlineEditor();
                 SyncUnmanagedModeTiles();
-                bool ok = await Execute("正在保存运行方式", () => Schedule(), false);
+                UpdateManagedFightSummary();
+                bool ok = await Execute("正在保存运行与刷图设置", () => Schedule(), false);
                 if (ok)
                 {
                     ShowManagedNotice(scheduleMode == "logon"
@@ -504,7 +581,7 @@ namespace MaaAutomatesDailies
             Grid.SetColumn(edSave, 2);
             edActions.Children.Add(edCancel);
             edActions.Children.Add(edSave);
-            Grid.SetRow(edActions, 3);
+            Grid.SetRow(edActions, 4);
             edGrid.Children.Add(edActions);
 
             managedRightEditor.Child = edGrid;
@@ -520,6 +597,8 @@ namespace MaaAutomatesDailies
             editModeIsLogon = String.Equals(scheduleMode, "logon", StringComparison.OrdinalIgnoreCase);
             editTimePicker.TimeString = SelectedDailyTime();
             editWakeCheck.IsChecked = !editModeIsLogon && wakeToRun;
+            editFightPlan = NormalizeFightPlan(fightPlan);
+            editExpiringCheck.IsChecked = (editFightPlan != "custom") && useExpiringMedicine;
             SyncInlineEditor();
             managedRightNormal.Visibility = Visibility.Collapsed;
             managedRightEditor.Visibility = Visibility.Visible;
@@ -545,6 +624,69 @@ namespace MaaAutomatesDailies
                 els[2].Visibility = editModeIsLogon ? Visibility.Visible : Visibility.Collapsed;
             }
             if (editModeIsLogon) editWakeCheck.IsChecked = false;
+
+            string plan = NormalizeFightPlan(editFightPlan);
+            editFightLastBtn.SetTone(plan == "last" ? TileTone.RhodesBlue : TileTone.CharcoalAux);
+            editFightResourceBtn.SetTone(plan == "resource" ? TileTone.RhodesBlue : TileTone.CharcoalAux);
+            editFight17Btn.SetTone(plan == "1-7" ? TileTone.RhodesBlue : TileTone.CharcoalAux);
+            if (plan == "last")
+                editFightHint.Text = "默认接着刷游戏里最近打过的关卡（含活动关）；不可用时自动改刷 1-7。";
+            else if (plan == "resource")
+                editFightHint.Text = "周二/四/六/日自动刷龙门币 CE-6，周一/三/五自动刷作战记录 LS-6。";
+            else if (plan == "1-7")
+                editFightHint.Text = "消耗当前理智重复刷主线 1-7（单轮耗时较长，适合攒固源岩）。";
+            else
+                editFightHint.Text = "当前使用 daily_tasks.json 自定义配置；点选上方任一方案可切换。";
+
+            bool allowExpiring = (plan != "custom");
+            editExpiringCheck.IsEnabled = allowExpiring;
+            editExpiringCheck.Opacity = allowExpiring ? 1.0 : 0.55;
+            if (!allowExpiring) editExpiringCheck.IsChecked = false;
+        }
+
+        private static string NormalizeFightPlan(string plan)
+        {
+            if (String.IsNullOrWhiteSpace(plan)) return "last";
+            string p = plan.Trim().ToLowerInvariant();
+            if (p == "last" || p == "resource" || p == "1-7" || p == "custom") return p;
+            return "last";
+        }
+
+        private string DetectDefaultFightPlan()
+        {
+            try
+            {
+                string tasksPath = System.IO.Path.Combine(AppFolder, "daily_tasks.json");
+                if (!File.Exists(tasksPath)) return "last";
+                var tasks = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(tasksPath, Encoding.UTF8));
+                if (tasks == null || !tasks.ContainsKey("Fight")) return "custom";
+                var fight = tasks["Fight"] as Dictionary<string, object>;
+                if (fight == null) return "custom";
+                object stageObj, stoneObj, medObj, expObj;
+                string stage = fight.TryGetValue("stage", out stageObj) ? Convert.ToString(stageObj, CultureInfo.InvariantCulture) : "";
+                int stone = fight.TryGetValue("stone", out stoneObj) ? Convert.ToInt32(stoneObj, CultureInfo.InvariantCulture) : 0;
+                int med = fight.TryGetValue("medicine", out medObj) ? Convert.ToInt32(medObj, CultureInfo.InvariantCulture) : 0;
+                int exp = fight.TryGetValue("medicine_expire_days", out expObj) ? Convert.ToInt32(expObj, CultureInfo.InvariantCulture) : 0;
+                return (stage == "1-7" && stone == 0 && med == 0 && exp == 0) ? "last" : "custom";
+            }
+            catch (Exception)
+            {
+                return "last";
+            }
+        }
+
+        private void UpdateManagedFightSummary()
+        {
+            string plan = NormalizeFightPlan(fightPlan);
+            string suffix = (plan != "custom" && useExpiringMedicine) ? " · 吃临期药" : "";
+            if (plan == "last")
+                managedFightSummary.Text = "刷取目标：上次作战（不可用回退 1-7）" + suffix;
+            else if (plan == "resource")
+                managedFightSummary.Text = "刷取目标：龙门币 / 作战记录" + suffix;
+            else if (plan == "1-7")
+                managedFightSummary.Text = "刷取目标：固定 1-7" + suffix;
+            else
+                managedFightSummary.Text = "刷取目标：自定义（daily_tasks.json）";
         }
 
         private void ShowManagedNotice(string text)
@@ -1520,6 +1662,7 @@ namespace MaaAutomatesDailies
                     managedNextLine1.Text = "下次运行：每天 " + schedTime;
                     managedNextLine2.Text = latestStatus.wake_to_run ? "已开启睡眠时唤醒电脑" : "需保持电脑开机与用户登录";
                 }
+                UpdateManagedFightSummary();
 
                 bool showUpgrade = !logonPromptDismissed && legacyFixedTimeConfig && !isLogonMode;
                 managedUpgradeBlock.Visibility = showUpgrade ? Visibility.Visible : Visibility.Collapsed;
@@ -1897,6 +2040,11 @@ namespace MaaAutomatesDailies
                 var parsed = json.Deserialize<LauncherStatus>(data);
                 if (parsed == null) return;
                 latestStatus = parsed;
+                if (!editingTime && !String.IsNullOrWhiteSpace(parsed.fight_plan))
+                {
+                    fightPlan = NormalizeFightPlan(parsed.fight_plan);
+                    useExpiringMedicine = parsed.use_expiring_medicine;
+                }
                 if (parsed.today_done)
                 {
                     sessionFailureStage = null;
@@ -1933,7 +2081,9 @@ namespace MaaAutomatesDailies
                 index.HasValue ? index.Value.ToString(CultureInfo.InvariantCulture) : devicesBox.Text,
                 SelectedDailyTime(),
                 scheduleMode ?? "daily",
-                wakeToRun ? "1" : "0"
+                wakeToRun ? "1" : "0",
+                NormalizeFightPlan(fightPlan),
+                useExpiringMedicine ? "1" : "0"
             };
         }
 
@@ -2109,8 +2259,11 @@ namespace MaaAutomatesDailies
                 }
                 wakeToRun = cfg.wake_to_run;
                 logonPromptDismissed = cfg.logon_prompt_dismissed;
+                fightPlan = String.IsNullOrWhiteSpace(cfg.fight_plan) ? DetectDefaultFightPlan() : NormalizeFightPlan(cfg.fight_plan);
+                useExpiringMedicine = cfg.use_expiring_medicine;
                 wakeCheckBox.IsChecked = wakeToRun;
                 SyncUnmanagedModeTiles();
+                UpdateManagedFightSummary();
             }
             catch (Exception ex) { Append("本机配置读取失败：" + ex.Message); }
         }
@@ -2139,7 +2292,9 @@ namespace MaaAutomatesDailies
                 daily_time = SelectedDailyTime(),
                 schedule_mode = scheduleMode,
                 wake_to_run = (scheduleMode == "daily" && wakeToRun),
-                logon_prompt_dismissed = logonPromptDismissed
+                logon_prompt_dismissed = logonPromptDismissed,
+                fight_plan = NormalizeFightPlan(fightPlan),
+                use_expiring_medicine = (NormalizeFightPlan(fightPlan) != "custom" && useExpiringMedicine)
             };
             if (!cfg.instance.HasValue) throw new InvalidDataException("请选择模拟器。");
             string temp = System.IO.Path.Combine(AppFolder, ".config-" + Guid.NewGuid().ToString("N") + ".tmp");
@@ -2712,16 +2867,24 @@ namespace MaaAutomatesDailies
                     throw new InvalidOperationException("Zero bitmap for " + tag);
             };
 
-            // State 1: Managed (normal & inline editor)
+            // State 1: Managed (normal & inline editor in both logon and daily modes)
             win.UpdateCheckinStrip(win.managedCheckinGrid, sampleDays);
             win.managedHeroTitle.Text = "今日完成";
             win.managedStampText.Text = "12/05 · 12:42 收尾关机";
             win.managedNextLine1.Text = "下次运行：开机 5 分钟后";
             win.managedNextLine2.Text = "不关机则每日 12:30 兜底";
+            win.fightPlan = "last";
+            win.useExpiringMedicine = false;
+            win.UpdateManagedFightSummary();
             win.ShowOnlyPanel(win.panelManaged);
             renderState("State1-Managed");
+            win.scheduleMode = "logon";
             win.OpenInlineEditor();
-            renderState("State1-ManagedEditor");
+            renderState("State1-ManagedEditorLogon");
+            win.editModeIsLogon = false;
+            win.editFightPlan = "resource";
+            win.SyncInlineEditor();
+            renderState("State1-ManagedEditorDaily");
             win.CloseInlineEditor();
 
             // State 2: Unmanaged (logon & daily)
@@ -2777,6 +2940,51 @@ namespace MaaAutomatesDailies
             histEl.Arrange(new Rect(0, 0, 660, 480));
             histEl.UpdateLayout();
 
+            return 0;
+        }
+
+        internal static int ExportReadmeScreenshot(string outputPath)
+        {
+            var win = new LauncherWindow(false);
+            var sampleDays = new[] {
+                new DayEntry { day = "2026-11-30", status = "done", finished_at = "12:35", label = "已完成" },
+                new DayEntry { day = "2026-12-01", status = "done", finished_at = "12:38", label = "已完成" },
+                new DayEntry { day = "2026-12-02", status = "done", finished_at = "12:34", label = "已完成" },
+                new DayEntry { day = "2026-12-03", status = "done_partial", finished_at = "12:40", warning = "上次作战及 1-7 尚未解锁或还不能代理指挥，今天跳过了作战", label = "跳过作战" },
+                new DayEntry { day = "2026-12-04", status = "done", finished_at = "12:39", label = "已完成" },
+                new DayEntry { day = "2026-12-05", status = "done", finished_at = "12:41", label = "已完成" },
+                new DayEntry { day = "2026-12-06", status = "done", finished_at = "12:42", label = "今日完成" }
+            };
+            win.UpdateCheckinStrip(win.managedCheckinGrid, sampleDays);
+            win.managedDash.Background = Theme.RhodesBlue;
+            win.managedHeroTitle.Text = "今日完成";
+            win.managedStampText.Text = "12/06 · 12:42 收尾关机";
+            win.managedWarnText.Visibility = Visibility.Collapsed;
+            win.managedNextLine1.Text = "下次运行：开机 5 分钟后";
+            win.managedNextLine2.Text = "不关机则每日 12:30 兜底";
+            win.fightPlan = "last";
+            win.useExpiringMedicine = false;
+            win.UpdateManagedFightSummary();
+            win.ShowOnlyPanel(win.panelManaged);
+
+            var rootEl = (FrameworkElement)win.Content;
+            rootEl.Measure(new Size(660, double.PositiveInfinity));
+            double h = Math.Ceiling(rootEl.DesiredSize.Height);
+            rootEl.Arrange(new Rect(0, 0, 660, h));
+            rootEl.UpdateLayout();
+
+            const double dpi = 144.0;
+            int pxW = (int)Math.Ceiling(660.0 * dpi / 96.0);
+            int pxH = (int)Math.Ceiling(h * dpi / 96.0);
+            var bmp = new RenderTargetBitmap(pxW, pxH, dpi, dpi, PixelFormats.Pbgra32);
+            bmp.Render(rootEl);
+
+            string fullOut = System.IO.Path.GetFullPath(outputPath);
+            string dir = System.IO.Path.GetDirectoryName(fullOut);
+            if (!String.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bmp));
+            using (var stream = File.Create(fullOut)) encoder.Save(stream);
             return 0;
         }
     }

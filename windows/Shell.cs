@@ -95,10 +95,13 @@ namespace MaaAutomatesDailies
             bannerBox.Tag = "keep-margin";
             noticeBox.Margin = new Thickness(0, 0, 0, 16);
             noticeBox.Tag = "keep-margin";
-            main.MaxWidth = 900;
-            main.HorizontalAlignment = HorizontalAlignment.Left;
-            main.Margin = new Thickness(30, 26, 30, 28);
-            mainScroll.Content = main;
+            // Fill the width up to 900, left-aligned. Sizing to the content made whole pages narrower
+            // whenever a row wrapped differently (e.g. a longer 「现在就刷 …」 button on 刷图).
+            var column = new Grid { Margin = new Thickness(30, 26, 30, 28) };
+            column.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 900 });
+            column.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            column.Children.Add(main);
+            mainScroll.Content = column;
             Grid.SetColumn(mainScroll, 1);
             shellGrid.Children.Add(mainScroll);
         }

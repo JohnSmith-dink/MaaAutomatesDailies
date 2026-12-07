@@ -46,7 +46,7 @@ from daily_notifications import DailyAttempt, clear_resolved, notification_folde
 from login_ticket import issue_ticket, valid_ticket
 from maa_config import STATE_DIR, Settings, apply_fight_plan, effective_profile_digest, load_config
 from maa_run import DeviceConnectionError, needs_official_login
-from mad_progress import PREFIX as MAD_PREFIX, clear_active_run, emit_error, emit_event, emit_progress, gui_enabled
+from mad_progress import PREFIX as MAD_PREFIX, clear_active_run, emit_error, emit_event, emit_progress, emit_setup_row, gui_enabled
 from run_history import STAGES, problem, record
 from maa_update import core_version, ensure_idle
 
@@ -764,6 +764,118 @@ def wait_login(attempt, probe_file=None):
     raise LoginRequired("等待游戏首页超时。")
 
 
+GAME_NOTES = {"current": "这个模拟器里已经有了", "installed": "已装进这个模拟器", "updated": "已更新到最新版"}
+
+
+def setup_game(apk=None):
+    """First-run guide: make sure the chosen instance has the current official client."""
+    settings = load_config()
+    emit_setup_row("game", "busy", "正在看这个模拟器里有没有游戏…")
+    adb, serial = start_emulator(settings)
+    work = STATE / "downloads"
+    status = ensure_game(adb, serial, check_only=True, work_dir=work)
+    if status["action"] != "current":
+        emit_setup_row("game", "busy", "没有，正在从鹰角官网下载并装上" if status["action"] == "install_required"
+                       else "版本旧了，正在更新")
+        status = ensure_game(adb, serial, work_dir=work, apk=apk)
+    if apk and status["action"] in ("installed", "updated"):
+        Path(apk).unlink(missing_ok=True)
+    emit_setup_row("game", "ok", GAME_NOTES[status["action"]])
+    return status
+
+
+def startup_only(settings, adb, serial):
+    """Run MAA's StartUp alone: it taps through the title screen, notices and sign-in popups."""
+    raw = json.loads((ROOT / "daily_tasks.json").read_bytes().decode("utf-8-sig"))
+    tasks = STATE / "setup-startup.json"
+    write_json(tasks, {"StartUp": raw["StartUp"]})
+    try:
+        run_module("maa_run.py", ["--maa-dir", settings.maa_dir, "--adb", adb, "--serial", serial,
+                                  "--client-type", "Official", "--tasks", tasks, "--parent-pid", str(os.getpid())],
+                   note=lambda text: LOG.info("%s", text))
+        return True
+    except (LoginRequired, RuntimeError, DeviceConnectionError) as exc:
+        LOG.info("StartUp did not reach the home screen yet: %s", exc)
+        return False
+
+
+def setup_login(probe_file=None, *, startup_every=45):
+    """First-run guide: open the emulator and game, get the player logged in, stop at the home screen.
+
+    A remembered account is handled by MAA alone. Otherwise the player logs in; the notices
+    and sign-in popups after that are MAA's job, not theirs.
+    """
+    settings = load_config()
+    emit_setup_row("emu", "busy", "正在打开模拟器…")
+    emit_setup_row("game", "wait", "等模拟器打开")
+    emit_setup_row("login", "wait", "等游戏打开")
+    adb, serial = start_emulator(settings)
+    mumu_command(settings.mumu_dir, "control", "-v", settings.instance, "show_window")
+    emit_setup_row("emu", "ok", "已打开")
+    emit_setup_row("game", "busy", "正在打开游戏…（第一次打开会先下载资源）")
+    bring_game_to_front(adb, serial)
+    deadline = time.monotonic() + LOGIN_WAIT_SECONDS
+    asked = logged_in = False
+    consecutive = 0
+    next_startup = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        signal = consume_probe_signal(probe_file)
+        if signal == "cancel":
+            raise LoginRequired("已取消等待登录。")
+        if signal == "probe":
+            next_startup = 0  # The player says they are in: clear popups now instead of waiting.
+        if needs_official_login(adb, serial):
+            consecutive = 0
+            if not asked:
+                asked = True
+                emit_setup_row("game", "ok", "已到登录界面")
+                emit_setup_row("login", "user", "请在模拟器窗口里登录账号")
+                emit_event({"event": "setup_login", "phase": "login"})
+            time.sleep(3)
+            continue
+        if asked and not logged_in:
+            logged_in = True
+            emit_setup_row("login", "busy", "已登录，正在关掉公告和签到…")
+            next_startup = 0
+        if probe_home(settings, adb, serial):
+            consecutive += 1
+            if consecutive >= 2:
+                if not asked:
+                    emit_setup_row("game", "ok", "账号是记住的，已进入游戏")
+                emit_setup_row("login", "ok", "已进入游戏首页")
+                emit_event({"event": "setup_login", "phase": "home", "remembered": not asked})
+                return {"remembered": not asked}
+            time.sleep(1.5)
+            continue
+        consecutive = 0
+        if time.monotonic() >= next_startup:
+            if not asked:
+                emit_setup_row("login", "busy", "正在点“开始唤醒”，关掉公告和签到…")
+            startup_only(settings, adb, serial)
+            next_startup = time.monotonic() + startup_every
+        time.sleep(3)
+    raise LoginRequired("等待游戏首页超时。")
+
+
+def main_setup(args):
+    configure_logging(game_day())
+    try:
+        with single_run():
+            result = setup_game(args.apk) if args.setup_game else setup_login(args.probe_file)
+    except AlreadyRunning as exc:
+        LOG.warning("%s", exc)
+        return 2
+    except LoginRequired as exc:
+        LOG.info("%s", exc)
+        return 3
+    except Exception as exc:
+        LOG.exception("First-run setup step failed.")
+        emit_setup_row("login" if args.setup_login else "game", "fail", str(exc) or type(exc).__name__)
+        return 1
+    print(json.dumps(result, ensure_ascii=False), flush=True)
+    return 0
+
+
 def dispatch_launcher_update():
     try:
         powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -831,6 +943,9 @@ def main(*, installed=False):
                       help=argparse.SUPPRESS)
     mode.add_argument("--wait-login", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument("--fight", metavar="STAGE", help="Fight one stage outside the daily queue.")
+    mode.add_argument("--setup-game", action="store_true", help=argparse.SUPPRESS)
+    mode.add_argument("--setup-login", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--apk", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--times", type=int, help="With --fight: number of battles (default: until sanity runs out).")
     parser.add_argument("--medicine", type=int, default=0, help="With --fight: sanity potions to use.")
     parser.add_argument("--stone", type=int, default=0, help="With --fight: Originite Prime to use.")
@@ -842,6 +957,8 @@ def main(*, installed=False):
         parser.error("--times, --medicine, --stone and --confirm-sanity-items need --fight")
     if args.fight is not None:
         return main_fight(args)
+    if args.setup_game or args.setup_login:
+        return main_setup(args)
     attempt = DailyAttempt(game_day())
     check_launcher = False
     try:

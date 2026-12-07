@@ -29,6 +29,18 @@ CACHE = STATE_DIR / "downloads"
 GITHUB = "https://api.github.com/repos/MaaAssistantArknights"
 PATCH = "https://api.maa.plus/MaaAssistantArknights/api/resource/tasks.json"
 VERSION_PATTERN = r"v(\d+)\.(\d+)\.(\d+)"
+# An existing MAA older than this is left alone; MAD installs its own copy instead.
+MIN_MAA_VERSION = "v5.0.0"
+
+
+def version_key(tag):
+    match = re.match(VERSION_PATTERN, str(tag or "").strip())
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def version_usable(tag):
+    key = version_key(tag)
+    return key is not None and key >= version_key(MIN_MAA_VERSION)
 
 
 def remote(url):

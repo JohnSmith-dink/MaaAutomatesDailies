@@ -55,6 +55,20 @@ def emit_progress(step, label, *, done=None, total=None, unit=None, index=None, 
     return payload
 
 
+SETUP_ROW_STATES = ("busy", "wait", "user", "ok", "fail")
+
+
+def emit_setup_row(row, state, note, *, pct=None, stream=None):
+    """One line of a first-run status card (MAA / MuMu / game, emulator / game / login)."""
+    if state not in SETUP_ROW_STATES:
+        raise ValueError(f"Unknown setup row state: {state}")
+    payload = {"event": "setup_row", "row": row, "state": state, "note": note}
+    if pct is not None:
+        payload["pct"] = max(0, min(100, int(pct)))
+    emit_event(payload, stream=stream)
+    return payload
+
+
 def emit_error(stage, kind="failure", *, stream=None):
     payload = {"event": "error", "stage": stage or "Unknown", "kind": kind}
     emit_event(payload, stream=stream)

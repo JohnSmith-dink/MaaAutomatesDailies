@@ -53,6 +53,10 @@ class DailyReliabilityTests(unittest.TestCase):
         html = f'<clipboard-copy aria-label="Copy to clipboard digest for {name}" value="{digest}"></clipboard-copy>'
         responses = [HTTPError("https://api.github.com", 403, "rate limit", {}, None), json.dumps(data), html.encode()]
         self.addCleanup(responses[0].close)
+        # The GitHub fallback is under test, not the mirror manifest.
+        no_mirror = patch.object(maa_update, "fetch_verified_manifest", return_value=None)
+        no_mirror.start()
+        self.addCleanup(no_mirror.stop)
         with patch.object(maa_update, "remote", side_effect=responses):
             self.assertEqual(maa_update.release_info()[1]["digest"], digest)
         with patch.object(maa_update, "remote", side_effect=responses[:2] + [html.replace(name, "other.zip").encode()]), \

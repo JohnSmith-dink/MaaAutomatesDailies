@@ -1,0 +1,82 @@
+"""Chat assistant entry.
+
+JSON lines (default, used by the Windows chat window):
+  one inbound message per stdin line, outbound messages one per stdout line.
+  See agent.session.Session for the message types. A "run" message carries the
+  run_daily.py arguments; the window starts that job like its own buttons do.
+
+--repl: type in a terminal to try the rules. Runs are only printed, never started.
+"""
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from agent import status as status_module  # noqa: E402
+from agent.session import Session  # noqa: E402
+
+
+def default_status():
+    info = status_module.collect()
+    return info, status_module.describe(info)
+
+
+def json_lines(session, source=sys.stdin, sink=sys.stdout):
+    for line in source:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            message = None
+        for out in session.handle(message):
+            sink.write(json.dumps(out, ensure_ascii=False, separators=(",", ":")) + "\n")
+        sink.flush()
+
+
+def repl(session, source=sys.stdin, sink=sys.stdout):
+    def show(text):
+        sink.write(text + "\n")
+        sink.flush()
+
+    show("MAD 助手（命令行试用，只显示要执行的命令，不会真的启动）。输入 q 退出。")
+    while True:
+        sink.write("你：")
+        sink.flush()
+        line = source.readline()
+        if not line or line.strip().lower() in ("q", "quit", "exit"):
+            return
+        queue = session.handle({"type": "user", "text": line})
+        while queue:
+            out = queue.pop(0)
+            if out["type"] == "reply":
+                show("助手：" + out["text"])
+            elif out["type"] == "run":
+                show("[将执行] python " + " ".join(out["args"]))
+            elif out["type"] == "stop":
+                show("[将停止当前任务]")
+            elif out["type"] == "confirm_request":
+                show("助手：" + out["text"] + "（y/n）")
+                answer = source.readline().strip().lower()
+                queue += session.handle({"type": "confirm", "id": out["id"], "accept": answer in ("y", "yes", "是", "确定")})
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--repl", action="store_true", help="interactive trial in a terminal")
+    args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdin.reconfigure(encoding="utf-8")
+    session = Session(status=default_status)
+    (repl if args.repl else json_lines)(session)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

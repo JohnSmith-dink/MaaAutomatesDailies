@@ -1,0 +1,95 @@
+"""One chat conversation: rules first, then (from M2 on) the language model."""
+
+from agent import guard, intents
+from agent.tools import ToolError, build_action
+
+
+FALLBACK = "这句我还没听懂。" + "\n" + intents.HELP
+
+
+class Session:
+    """handle() takes one inbound message and returns the outbound messages.
+
+    Inbound:  {"type": "user", "text": ...}
+              {"type": "confirm", "id": ..., "accept": true|false}
+    Outbound: {"type": "reply", "text": ...}
+              {"type": "confirm_request", "id": ..., "text": ...}
+              {"type": "run", "args": [...], "summary": ...}   the window starts it
+              {"type": "stop"}                                 the window stops its job
+    """
+
+    def __init__(self, status=None, llm=None):
+        # status() returns (info, text); llm(text, session) returns (tool, args) or a reply str.
+        self.status = status
+        self.llm = llm
+        self.pending = None
+
+    def handle(self, message):
+        kind = message.get("type") if isinstance(message, dict) else None
+        if kind == "user":
+            return self.on_user(str(message.get("text") or ""))
+        if kind == "confirm":
+            return self.on_confirm(message.get("id"), message.get("accept") is True)
+        return [reply("收到了无法识别的消息。")]
+
+    def on_user(self, text):
+        # Any new request cancels an unanswered confirmation.
+        self.pending = None
+        found = intents.parse(text)
+        if isinstance(found, intents.Reply):
+            return [reply(found.text)]
+        if found is None:
+            if self.llm is None:
+                return [reply(FALLBACK)]
+            answer = self.llm(text, self)
+            if isinstance(answer, str):
+                return [reply(answer)]
+            tool, args = answer
+        else:
+            tool, args = found.tool, found.args
+        try:
+            action = build_action(tool, args)
+        except ToolError as exc:
+            return [reply(str(exc))]
+        return self.perform(action)
+
+    def perform(self, action):
+        if action.tool == "get_status":
+            if self.status is None:
+                return [reply("暂时查不到状态。")]
+            return [reply(self.status()[1])]
+        if action.tool == "stop":
+            return [{"type": "stop"}, reply("好的，正在停止当前任务。")]
+        info = self.status()[0] if self.status is not None else {}
+        if info.get("error"):
+            return [reply(info["error"])]
+        if info.get("running"):
+            return [reply("已经有任务在跑了。等它结束，或者说“停”。")]
+        if action.tool == "run_daily":
+            today = (info.get("days") or [{}])[-1]
+            if today.get("status") in ("done", "done_partial"):
+                return [reply("今天的日常已经清完了。想多刷图可以说“刷1-7用完理智”。")]
+        if action.needs_confirmation:
+            self.pending = guard.new_confirmation(action)
+            args = action.args
+            text = guard.confirmation_text(args["stage"], args["times"], args["medicine"], args["stone"])
+            return [{"type": "confirm_request", "id": self.pending.id, "text": text}]
+        return start(action)
+
+    def on_confirm(self, confirmation_id, accept):
+        pending, self.pending = self.pending, None
+        if pending is None or not isinstance(confirmation_id, str) or confirmation_id != pending.id:
+            return [reply("这个确认已经过期了，请重新说一次要做什么。")]
+        if not accept:
+            return [reply("好的，不用了。")]
+        pending.action.confirmed = True
+        return start(pending.action)
+
+
+def reply(text):
+    return {"type": "reply", "text": text}
+
+
+def start(action):
+    return [{"type": "run", "args": action.command(), "summary": action.summary},
+            reply("好的，开始" + action.summary + "。")]

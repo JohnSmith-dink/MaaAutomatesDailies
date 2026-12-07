@@ -144,7 +144,21 @@ def download_apk(destination):
                       total=total_mb, unit="MB", persist=True)
 
 
-def ensure_game(adb, serial, *, check_only=False, work_dir=None):
+def download_latest_apk(folder):
+    """Fetch the official APK ahead of time (first run, before an instance exists)."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    final = folder / "arknights-latest.apk"
+    partial = folder / "arknights-latest.apk.part"
+    try:
+        download_apk(partial)
+        partial.replace(final)
+    finally:
+        partial.unlink(missing_ok=True)
+    return final
+
+
+def ensure_game(adb, serial, *, check_only=False, work_dir=None, apk=None):
     """Return the client status. The subsequent MAA StartUp task handles resource downloads."""
     emit_progress("game", "正在检查游戏版本", persist=True)
     installed = installed_version(adb, serial)
@@ -160,8 +174,9 @@ def ensure_game(adb, serial, *, check_only=False, work_dir=None):
     if work_dir:
         Path(work_dir).mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="arknights-", dir=work_dir) as temp:
-        apk = Path(temp) / "arknights.apk"
-        download_apk(apk)
+        if apk is None or not Path(apk).is_file():
+            apk = Path(temp) / "arknights.apk"
+            download_apk(apk)
         LOG.info("正在把官服客户端安装到所选 MuMu 实例。")
         # Android enforces the package name and, on upgrades, signature continuity.
         with heartbeat("game", "正在安装游戏到模拟器", persist=True):

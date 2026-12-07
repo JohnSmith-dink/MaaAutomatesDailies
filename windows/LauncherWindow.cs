@@ -22,7 +22,7 @@ using System.Windows.Threading;
 
 namespace MaaAutomatesDailies
 {
-    internal sealed class LauncherWindow : Window
+    internal sealed partial class LauncherWindow : Window
     {
         private static readonly string[] StepKeys = { "maa", "mumu", "game", "login", "daily" };
         private static readonly string[] StepNames = { "准备组件", "启动模拟器", "准备游戏", "登录账号", "执行日常" };
@@ -219,6 +219,7 @@ namespace MaaAutomatesDailies
             stageHost.Children.Add(panelRunning);
             stageHost.Children.Add(panelLoginWait);
             stageHost.Children.Add(panelAttention);
+            stageHost.Children.Add(setupChat);
             Grid.SetRow(stageHost, 0);
             mainGrid.Children.Add(stageHost);
 
@@ -1549,11 +1550,18 @@ namespace MaaAutomatesDailies
             panelRunning.Visibility = (target == panelRunning) ? Visibility.Visible : Visibility.Collapsed;
             panelLoginWait.Visibility = (target == panelLoginWait) ? Visibility.Visible : Visibility.Collapsed;
             panelAttention.Visibility = (target == panelAttention) ? Visibility.Visible : Visibility.Collapsed;
+            setupChat.Visibility = (target == setupChat) ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void RefreshHomeView()
         {
             if (closing) return;
+
+            if (setupChatActive)
+            {
+                ShowOnlyPanel(setupChat);
+                return;
+            }
 
             if (waitingForLogin)
             {
@@ -1676,7 +1684,11 @@ namespace MaaAutomatesDailies
                 return;
             }
 
-            // State 2: Unmanaged
+            // State 2: Unmanaged. The first time (or a guide left halfway) opens the chat guide.
+            if (ShouldOfferGuide())
+            {
+                Dispatcher.BeginInvoke((Action)StartGuidedSetup);
+            }
             SyncUnmanagedModeTiles();
             ShowOnlyPanel(panelUnmanaged);
         }
@@ -1752,6 +1764,7 @@ namespace MaaAutomatesDailies
         private void ApplyProgressDict(Dictionary<string, object> data)
         {
             if (data == null) return;
+            if (HandleSetupEvent(data)) return;
             object evObj;
             if (data.TryGetValue("event", out evObj))
             {

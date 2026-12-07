@@ -190,6 +190,11 @@ namespace MaaAutomatesDailies
         public int height { get; set; }
         public string mode { get; set; }
         public bool restarted { get; set; }
+        // setup_tools.py prepare (first-run guide)
+        public string maa_source { get; set; }
+        public string maa_old_dir { get; set; }
+        public bool mumu_installed { get; set; }
+        public string apk { get; set; }
     }
 
     internal sealed class Configuration

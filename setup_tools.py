@@ -21,8 +21,9 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 import winreg
 
 from maa_config import CONFIG_FILE, STATE_DIR
-from maa_update import acquire_update_lock, core_version, extract, release_info, release_zip
-from mad_progress import emit_progress, heartbeat
+from game_update import download_latest_apk
+from maa_update import acquire_update_lock, core_version, extract, release_info, release_zip, version_usable
+from mad_progress import emit_progress, emit_setup_row, heartbeat
 
 
 # mumu.163.com/download/ → ADL channel gw_win → Windows, mainland China.
@@ -32,6 +33,7 @@ MAA_FILES = ("MAA.exe", "MaaCore.dll", "Python/asst/asst.py", "resource/version.
 MUMU_FILES = ("mumu-cli.exe", "adb.exe")
 INSTANCE_RETRY_SECONDS = 120
 MUMU_WAIT_SECONDS = 20 * 60
+MANAGED_MAA = STATE_DIR / "components" / "MAA"
 
 
 def progress(message):
@@ -561,11 +563,133 @@ def check_destination(dest):
     return True
 
 
-def ensure_maa(maa=None):
+def is_managed_maa(folder):
+    try:
+        return os.path.normcase(str(Path(folder).resolve())) == os.path.normcase(str(MANAGED_MAA.resolve()))
+    except OSError:
+        return False
+
+
+def installed_maa_version(folder):
+    try:
+        return core_version(folder)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def ensure_maa(maa=None, report=None):
+    """Reuse a usable MAA. A missing or too-old one gets MAD's own copy; the player's copy is never changed."""
+    report = report or (lambda state, note: None)
     found = find_installations(maa=maa)
-    if "maa" in found:
-        return {"maa_dir": str(found["maa"])}
-    return download_maa(STATE_DIR / "components" / "MAA", reuse_existing=True)
+    existing, version = found.get("maa"), None
+    if existing is not None:
+        if is_managed_maa(existing):
+            # MAD's own copy: the daily updater keeps it current.
+            return {"maa_dir": str(existing), "source": "managed"}
+        version = installed_maa_version(existing)
+        if version_usable(version):
+            report("ok", f"已找到 {existing}，版本能用，直接用它")
+            return {"maa_dir": str(existing), "source": "existing", "version": version}
+        report("busy", f"{existing} 版本太旧，正在另下载一份新的")
+    else:
+        report("busy", "没找到，正在下载")
+    result = download_maa(MANAGED_MAA, reuse_existing=True)
+    if existing is not None:
+        report("ok", f"新版已装好，放在 MAD 自己的目录里；{existing} 没动")
+        return dict(result, source="managed", old_dir=str(existing), old_version=version or "")
+    report("ok", "已装好，放在 MAD 自己的目录里")
+    return dict(result, source="managed")
+
+
+def start_installer(path):
+    os.startfile(path)  # The vendor's wizard needs the desktop, not a hidden console.
+
+
+def prepare():
+    """First-run check: MAA, MuMu and the game run side by side.
+
+    The game APK is only fetched when MuMu itself is missing (nothing to pick yet), and
+    starts the moment the MuMu installer has downloaded. With an existing MuMu the player
+    first picks an instance; installing into it is a separate step.
+    """
+    results, errors = {}, {}
+    mumu_known, installer_ready, stop = threading.Event(), threading.Event(), threading.Event()
+    need_apk = threading.Event()
+
+    def row(name):
+        return lambda state, note, pct=None: emit_setup_row(name, state, note, pct=pct)
+
+    def maa_job():
+        report = row("maa")
+        report("busy", "正在找电脑上有没有 MAA…")
+        results["maa"] = ensure_maa(report=report)
+
+    def mumu_job():
+        report = row("mumu")
+        report("busy", "正在查注册表…")
+        found = find_installations(mumu=None)
+        if "mumu" in found:
+            mumu_known.set()
+            instances = list_instances(found["mumu"])
+            if not instances:
+                instances = ensure_instance(str(found["mumu"]))["instances"]
+            results["mumu"] = {"mumu_dir": str(found["mumu"]), "instances": instances}
+            report("ok", f"已找到 MuMu · 里面有 {len(instances)} 个模拟器")
+            return
+        need_apk.set()
+        mumu_known.set()
+        report("busy", "没找到，正在下载安装包")
+        installer = download_mumu()["installer"]
+        installer_ready.set()
+        report("user", "安装包已下载，请在弹出的窗口里完成安装")
+        start_installer(installer)
+        installed = wait_mumu()
+        if not installed["instances"]:
+            installed = dict(installed, **ensure_instance(installed["mumu_dir"]))
+        results["mumu"] = installed
+        report("ok", "已装好 MuMu")
+
+    def game_job():
+        report = row("game")
+        mumu_known.wait()
+        if stop.is_set():
+            report("wait", "等待中")
+            return
+        if not need_apk.is_set():
+            report("wait", "等你选好用哪个模拟器")
+            return
+        report("wait", "等 MuMu 安装包下完就开始下载")
+        while not installer_ready.wait(0.5):
+            if stop.is_set():
+                report("wait", "等待中")
+                return
+        report("busy", "正在从鹰角官网下载安装包")
+        results["apk"] = str(download_latest_apk(STATE_DIR / "downloads"))
+        report("wait", "安装包已下载，等 MuMu 装好")
+
+    def guarded(name, job):
+        try:
+            job()
+        except Exception as exc:  # Each row reports its own failure; the others keep going.
+            errors[name] = str(exc) or type(exc).__name__
+            emit_setup_row(name, "fail", errors[name])
+            if name == "mumu":
+                stop.set()
+                mumu_known.set()
+
+    workers = [threading.Thread(target=guarded, args=(name, job), daemon=True)
+               for name, job in (("maa", maa_job), ("mumu", mumu_job), ("game", game_job))]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    if errors:
+        names = {"maa": "MAA", "mumu": "MuMu", "game": "游戏安装包"}
+        raise RuntimeError("；".join(f"{names[k]}：{v}" for k, v in errors.items()))
+    maa, mumu = results["maa"], results["mumu"]
+    return dict(maa_dir=maa["maa_dir"], maa_source=maa["source"], maa_old_dir=maa.get("old_dir", ""),
+                mumu_dir=mumu["mumu_dir"], instances=mumu["instances"], mumu_installed=need_apk.is_set(),
+                apk=results.get("apk", ""))
 
 
 def download_maa(destination, *, reuse_existing=False):
@@ -709,6 +833,7 @@ def main():
     wait.add_argument("--mumu", help="优先检查的 MuMu 安装目录")
     wait.add_argument("--timeout", type=int, default=MUMU_WAIT_SECONDS, help="最长等待秒数")
     commands.add_parser("download-mumu")
+    commands.add_parser("prepare")
     args = parser.parse_args()
     try:
         if args.command == "detect":
@@ -723,6 +848,8 @@ def main():
             result = fix_resolution(args.mumu, args.instance)
         elif args.command == "wait-mumu":
             result = wait_mumu(args.mumu, args.timeout)
+        elif args.command == "prepare":
+            result = prepare()
         elif args.command == "download-maa":
             result = download_maa(args.dest)
         else:

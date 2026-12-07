@@ -485,6 +485,7 @@ namespace MaaAutomatesDailies
         // One-off runs from 首页 and 刷图: a fight or collecting rewards.
         private async Task<string> RunOneOff(params string[] args)
         {
+            bool needsLogin = false;
             try
             {
                 await Command(Python, PythonArgs("run_daily.py", args), false);
@@ -494,14 +495,13 @@ namespace MaaAutomatesDailies
             {
                 if (closing || stopping) throw;
                 if (ex.ExitCode == 2) return "已有任务正在运行，等它结束再试。";
-                if (ex.ExitCode == 3)
-                {
-                    await OpenEmulatorWindow();
-                    ShowNotice("游戏要先登录：请在模拟器里登录并进到首页，再点一次。", "warn");
-                    return "等待登录游戏。";
-                }
-                throw;
+                if (ex.ExitCode != 3) throw;
+                needsLogin = true;
             }
+            // C# 5: no await inside catch.
+            if (needsLogin) await OpenEmulatorWindow();
+            ShowNotice("游戏要先登录：请在模拟器里登录并进到首页，再点一次。", "warn");
+            return "等待登录游戏。";
         }
 
         private async Task OpenEmulatorWindow()

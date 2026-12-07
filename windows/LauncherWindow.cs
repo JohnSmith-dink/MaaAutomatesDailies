@@ -838,6 +838,8 @@ namespace MaaAutomatesDailies
                 fightPlan = String.IsNullOrWhiteSpace(cfg.fight_plan) ? DetectDefaultFightPlan() : NormalizeFightPlan(cfg.fight_plan);
                 useExpiringMedicine = cfg.use_expiring_medicine;
                 daily = cfg.daily ?? new DailyOptions();
+                rogue = cfg.rogue ?? new RogueOptions();
+                reclaim = cfg.reclaim ?? new ReclaimOptions();
             }
             catch (Exception ex) { Append("本机配置读取失败：" + ex.Message); }
         }
@@ -869,7 +871,9 @@ namespace MaaAutomatesDailies
                 logon_prompt_dismissed = logonPromptDismissed,
                 fight_plan = NormalizeFightPlan(fightPlan),
                 use_expiring_medicine = (NormalizeFightPlan(fightPlan) != "custom" && useExpiringMedicine),
-                daily = daily
+                daily = daily,
+                rogue = rogue,
+                reclaim = reclaim
             };
             if (!cfg.instance.HasValue) throw new InvalidDataException("请选择模拟器。");
             string temp = System.IO.Path.Combine(AppFolder, ".config-" + Guid.NewGuid().ToString("N") + ".tmp");
@@ -1365,7 +1369,7 @@ namespace MaaAutomatesDailies
         internal static int RunOffscreenSmokeTest()
         {
             var win = SampleWindow();
-            foreach (string page in new[] { "home", "daily", "fight", "history", "prefs", "advanced" })
+            foreach (string page in new[] { "home", "daily", "fight", "rogue", "reclaim", "history", "prefs", "advanced" })
             {
                 win.currentPage = page;
                 RenderOffscreen(win, page, 1040, 720);
@@ -1382,6 +1386,12 @@ namespace MaaAutomatesDailies
             win.fightByTimes = true;
             win.fightMedicine = 1;
             RenderOffscreen(win, "fight-times", 1040, 720);
+            win.rogue = new RogueOptions { theme = "Sami", mode = 1, runs = 20, used = true };
+            win.reclaim = new ReclaimOptions { mode = 1, minutes = 240 };
+            win.currentPage = "rogue";
+            RenderOffscreen(win, "rogue-ingots", 1040, 720);
+            win.currentPage = "reclaim";
+            RenderOffscreen(win, "reclaim-craft", 1040, 720);
 
             // Home states
             win.currentPage = "home";

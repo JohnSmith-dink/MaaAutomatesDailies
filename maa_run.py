@@ -24,7 +24,11 @@ TASK_LABELS = {
     "Mall": "信用商店",
     "Visit": "好友访问",
     "Award": "领取奖励",
+    "Roguelike": "集成战略",
+    "Reclamation": "生息演算",
 }
+# Tasks that run for hours: progress shows how long they have been going.
+LONG_TASKS = {"Roguelike", "Reclamation"}
 
 
 PROFILE = Path(__file__).with_name("daily_tasks.json")
@@ -368,6 +372,14 @@ def run(args, parent_lost=None):
         active_label = "准备执行日常"
         active_index = 0
         last_progress = time.monotonic()
+        long_started = None
+        time_limit = getattr(args, "time_limit_minutes", None)
+        stop_at = time.monotonic() + time_limit * 60 if time_limit else None
+
+        def progress_label():
+            if long_started is None:
+                return f"正在做：{active_label}"
+            return f"正在做：{active_label} · 已跑 {int((time.monotonic() - long_started) // 60)} 分钟"
 
         def run_fallback_stage(fb_stage):
             nonlocal started, next_probe, missed_probes, last_progress
@@ -473,8 +485,18 @@ def run(args, parent_lost=None):
                 if missed_probes >= 3:
                     raise DeviceConnectionError("MaaCore error: ScreencapFailed (three failed device probes)")
                 next_probe = now_mono + (20 if missed_probes else 150)
+            if stop_at is not None and now_mono >= stop_at:
+                # The player asked for this much time: stopping here is a normal finish.
+                emit("TIME LIMIT reached, stopping MaaCore")
+                core.stop()
+                started = False
+                completed.update(pending)
+                save_completed(args.checkpoint, identity, completed, queue_complete=True, skipped=skipped)
+                success = True
+                emit("COMPLETE " + ", ".join(tasks) + " (time limit)")
+                return
             if active_index > 0 and now_mono - last_progress >= 8:
-                emit_progress("daily", f"正在做：{active_label}", index=active_index, count=task_count, persist=True)
+                emit_progress("daily", progress_label(), index=active_index, count=task_count, persist=True)
                 last_progress = now_mono
             try:
                 code, info = events.get(timeout=0.25)
@@ -495,7 +517,8 @@ def run(args, parent_lost=None):
                 emit(f"START {name}")
                 active_label = TASK_LABELS.get(name, name)
                 active_index = task_order.get(name, active_index + 1)
-                emit_progress("daily", f"正在做：{active_label}", index=active_index, count=task_count, persist=True)
+                long_started = time.monotonic() if name in LONG_TASKS else None
+                emit_progress("daily", progress_label(), index=active_index, count=task_count, persist=True)
                 last_progress = time.monotonic()
                 next_probe = time.monotonic() + 150
                 missed_probes = 0
@@ -601,6 +624,8 @@ def main():
     parser.add_argument("--core-log-dir", type=Path,
                         default=Path(os.getenv("LOCALAPPDATA", ".")) / "MAA-Daily" / "core")
     parser.add_argument("--timeout-minutes", type=float, default=180)
+    parser.add_argument("--time-limit-minutes", type=float,
+                        help="Stop MaaCore after this long and count the run as finished")
     parser.add_argument("--parent-pid", type=int, help="Stop when this Windows parent process exits")
     parser.add_argument("--check", action="store_true", help="Load MaaCore and validate tasks without connecting")
     args = parser.parse_args()
@@ -608,6 +633,8 @@ def main():
         parser.error("--adb must exist and --serial must identify the MuMu instance")
     if not 0 < args.timeout_minutes <= 1440:
         parser.error("--timeout-minutes must be between 0 and 1440")
+    if args.time_limit_minutes is not None and not 0 < args.time_limit_minutes < args.timeout_minutes:
+        parser.error("--time-limit-minutes must be positive and below --timeout-minutes")
     for key in ("adb", "checkpoint", "core_log_dir", "tasks"):
         if getattr(args, key) is not None:
             setattr(args, key, getattr(args, key).resolve())

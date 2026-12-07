@@ -16,6 +16,7 @@ namespace MaaAutomatesDailies
     {
         private static readonly string[][] NavPages = {
             new[] { "home", "首页" }, new[] { "daily", "日常" }, new[] { "fight", "刷图" },
+            new[] { "rogue", "集成战略" }, new[] { "reclaim", "生息演算" },
             new[] { "history", "记录" }, new[] { "prefs", "设置" }
         };
 
@@ -28,6 +29,7 @@ namespace MaaAutomatesDailies
         private readonly ContentControl pageHost = new ContentControl { Focusable = false };
         private readonly TextBlock emuNameText = Ui.Text("", 13, Ui.Ink);
         private readonly TextBlock emuStateText = Ui.Text("", 13, Ui.Acc);
+        private readonly UiButton emuOpenBtn = new UiButton("打开模拟器窗口", ButtonKind.Normal, true, false, null);
 
         // Top of the page: "a run is going on" banner and a dismissable notice.
         private readonly Border bannerBox = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 10, 14, 10), Background = Ui.AccSoft, Visibility = Visibility.Collapsed };
@@ -57,10 +59,14 @@ namespace MaaAutomatesDailies
                 nav.Children.Add(item);
             }
             sideGrid.Children.Add(nav);
+            emuOpenBtn.Clicked = () => OpenEmulatorClick();
+            emuOpenBtn.Margin = new Thickness(0, 8, 0, 0);
+            emuOpenBtn.Tag = "keep-margin";
+            emuOpenBtn.HorizontalAlignment = HorizontalAlignment.Left;
             var emu = new Border {
                 BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0),
                 Margin = new Thickness(10, 0, 10, 0), Padding = new Thickness(12, 14, 12, 14),
-                Child = Ui.Stack(2, Ui.Lbl("模拟器"), emuNameText, emuStateText)
+                Child = Ui.Stack(2, Ui.Lbl("模拟器"), emuNameText, emuStateText, emuOpenBtn)
             };
             Grid.SetRow(emu, 1);
             sideGrid.Children.Add(emu);
@@ -164,6 +170,7 @@ namespace MaaAutomatesDailies
                 ? device.name : "MuMu · 实例 " + index.Value.ToString(CultureInfo.InvariantCulture);
             emuStateText.Text = !configured ? "● 首次设置后会自动选好" : emulatorMissing ? "● 找不到了，需要重新检测" : "● 已选好";
             emuStateText.Foreground = !configured ? Ui.Ink3 : emulatorMissing ? Ui.Err : Ui.Acc;
+            emuOpenBtn.Visibility = configured && !emulatorMissing ? Visibility.Visible : Visibility.Collapsed;
 
             UpdateBanner();
             double offset = mainScroll.VerticalOffset;
@@ -219,6 +226,8 @@ namespace MaaAutomatesDailies
             {
                 case "daily": return DailyPage();
                 case "fight": return FightPage();
+                case "rogue": return RoguePage();
+                case "reclaim": return ReclaimPage();
                 case "history": return HistoryPage();
                 case "prefs": return PrefsPage();
                 case "advanced": return AdvancedPage();

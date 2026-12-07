@@ -46,11 +46,14 @@ def describe(info):
     elif not info.get("running"):
         lines.append("今天还没清日常。")
     for fight in info.get("fights") or []:
-        if fight.get("kind") == "award":
+        kind = fight.get("kind")
+        if kind in ("award", "rogue", "reclaim"):
+            done = {"award": "领了一次奖励", "rogue": "打了集成战略", "reclaim": "刷了生息演算"}[kind]
+            doing = {"award": "领奖励", "rogue": "打集成战略", "reclaim": "刷生息演算"}[kind]
             if fight.get("finished_at"):
-                lines.append(f"单独领了一次奖励，{fight['finished_at'][11:16]} 完成。")
+                lines.append(f"单独{done}，{fight['finished_at'][11:16]} 完成。")
             elif fight.get("last_event"):
-                lines.append(f"单独领奖励：{fight['last_event']}")
+                lines.append(f"单独{doing}：{fight['last_event']}")
             continue
         count = f"{fight['times']} 次" if fight.get("times") else "到理智用完"
         if fight.get("skipped"):

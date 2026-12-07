@@ -238,5 +238,63 @@ class FightRunnerTests(unittest.TestCase):
             run_daily.main()
 
 
+
+class PlayIntentTests(unittest.TestCase):
+    LAST = {"rogue": {"theme": "Sami", "mode": 1, "runs": 20}, "reclaim": {"mode": 1, "minutes": 240}}
+
+    def session(self, last=LAST, running=False):
+        return Session(status=idle_status(running=running), last=lambda: last)
+
+    def run_args(self, text, **kw):
+        out = self.session(**kw).handle({"type": "user", "text": text})
+        runs = [m for m in out if m["type"] == "run"]
+        return runs[0]["args"] if runs else out[0]["text"]
+
+    def test_award(self):
+        for text in ("领一下奖励", "领奖", "收邮件"):
+            with self.subTest(text=text):
+                self.assertEqual(self.run_args(text), ["run_daily.py", "--award"])
+        self.assertEqual(intents.parse("清日常顺便领奖励").tool, "run_daily")
+
+    def test_rogue_said_in_full(self):
+        self.assertEqual(self.run_args("打5局萨卡兹刷源石锭"),
+                         ["run_daily.py", "--rogue", "Sarkaz", "--mode", "1", "--runs", "5"])
+        self.assertEqual(self.run_args("集成战略凹开局三局")[-4:], ["--mode", "4", "--runs", "3"])
+
+    def test_rogue_fills_in_the_last_choice(self):
+        self.assertEqual(self.run_args("肉鸽"), ["run_daily.py", "--rogue", "Sami", "--mode", "1", "--runs", "20"])
+        self.assertEqual(self.run_args("肉鸽", last={}),
+                         ["run_daily.py", "--rogue", "JieGarden", "--mode", "0", "--runs", "5"])
+        broken = {"rogue": {"theme": "Fire", "mode": 9, "runs": 500}}
+        self.assertEqual(self.run_args("水月", last=broken),
+                         ["run_daily.py", "--rogue", "Mizuki", "--mode", "0", "--runs", "5"])
+
+    def test_rogue_bad_count(self):
+        self.assertIn("1 到 99", self.run_args("水月打一百局"))
+
+    def test_reclaim(self):
+        self.assertEqual(self.run_args("刷2小时生息演算"), ["run_daily.py", "--reclaim", "1", "--minutes", "120"])
+        self.assertEqual(self.run_args("生息演算进出关卡", last={}),
+                         ["run_daily.py", "--reclaim", "0", "--minutes", "60"])
+        self.assertIn("1、2 或 4 小时", self.run_args("刷3小时生息演算"))
+
+    def test_busy_blocks_new_runs(self):
+        self.assertIn("已经有任务在跑", self.run_args("肉鸽", running=True))
+
+    def test_model_tool_calls_are_checked(self):
+        with self.assertRaises(ToolError):
+            build_action("rogue", {"theme": "Sarkaz", "squad": "突击战术分队"})
+        with self.assertRaises(ToolError):
+            build_action("award", {"mail": True})
+        self.assertEqual(build_action("award").command(), ["run_daily.py", "--award"])
+
+    def test_saved_choices_reader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.local.json"
+            self.assertEqual(cli.saved_choices(path), {})
+            path.write_text(json.dumps(self.LAST), encoding="utf-8")
+            self.assertEqual(cli.saved_choices(path)["rogue"]["theme"], "Sami")
+
+
 if __name__ == "__main__":
     unittest.main()

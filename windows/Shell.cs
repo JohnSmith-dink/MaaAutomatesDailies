@@ -176,7 +176,7 @@ namespace MaaAutomatesDailies
             double offset = mainScroll.VerticalOffset;
             bool samePage = renderedPage == currentPage;
             foreach (var keep in new UIElement[] { maaBox, mumuBox, devicesBox, outputBox, otherStageBox, dailyTimePicker,
-                                                    runCard, loginCard })
+                                                    runCard, loginCard, chatField })
                 Detach(keep);
             pageHost.Content = BuildPage(currentPage);
             renderedPage = currentPage;

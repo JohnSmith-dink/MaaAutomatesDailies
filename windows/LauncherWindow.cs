@@ -417,7 +417,8 @@ namespace MaaAutomatesDailies
             lastRunTitle = title;
             lastRun = action;
             currentPage = "home";
-            await Execute(title, action, true);
+            bool ok = await Execute(title, action, true);
+            if (chatOpen && !closing) AddChat(false, ok ? title + " 做完了。" : title + " 没做完，详情看上面的状态。");
         }
 
         // Settings changes and checks: no progress card, buttons are disabled meanwhile.
@@ -476,6 +477,13 @@ namespace MaaAutomatesDailies
             if (!busy || stopping || activeJob == null) return;
             if (!TacticalDialog.Confirm(this, "停止运行", "现在停下，这一轮做到一半的事不会继续。模拟器保持打开。", "停止", "继续运行", true))
                 return;
+            StopRunNow();
+        }
+
+        // The chat's "停" already says what the player wants, so it skips the dialog.
+        private void StopRunNow()
+        {
+            if (!busy || stopping || activeJob == null) return;
             stopping = true;
             UpdateRunCard();
             try { activeJob.Dispose(); }
@@ -1304,6 +1312,7 @@ namespace MaaAutomatesDailies
         private void OnWindowClosed(object sender, EventArgs e)
         {
             closing = true;
+            StopChat();
             if (historyTimer != null) historyTimer.Stop();
             if (activeJob != null) activeJob.Dispose();
             if (updateTimer != null)
@@ -1418,6 +1427,11 @@ namespace MaaAutomatesDailies
             win.daily = new DailyOptions { infrast = false, recruit = false, fight = false, mall = false, award = false };
             win.currentPage = "home";
             RenderOffscreen(win, "home-empty", 1040, 720);
+            win.chatOpen = true;
+            win.chatMessages.Add(new ChatMessage { Me = true, Text = "吃2瓶药刷1-7" });
+            win.chatMessages.Add(new ChatMessage { Text = "刷 1-7 到理智用完，会用掉最多 2 瓶理智药。确定吗？", ConfirmId = "sample" });
+            RenderOffscreen(win, "home-chat", 1040, 720);
+            win.chatOpen = false;
 
             // First-run chat and the dialogs
             win.setupChatActive = true;

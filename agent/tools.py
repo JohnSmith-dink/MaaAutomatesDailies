@@ -31,6 +31,36 @@ TOOLS = [
         },
     },
     {
+        "name": "award",
+        "description": "只领任务奖励（玩家在日常页选了的话也领邮件），一两分钟。",
+        "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "rogue",
+        "description": "打集成战略。没给的设置用玩家上次在启动器里选的。",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "theme": {"type": "string", "enum": ["Phantom", "Mizuki", "Sami", "Sarkaz", "JieGarden", "BlackFlow"]},
+                "mode": {"type": "integer", "enum": [0, 1, 4], "description": "0 刷等级，1 刷源石锭，4 凹开局"},
+                "runs": {"type": "integer", "minimum": 1, "maximum": 99},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "reclaim",
+        "description": "在沙洲遗闻刷生息演算点数，到时间停。没给的设置用玩家上次在启动器里选的。",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "mode": {"type": "integer", "enum": [0, 1], "description": "0 进出关卡，1 做道具"},
+                "minutes": {"type": "integer", "enum": [60, 120, 240]},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "get_status",
         "description": "查看今天日常是否完成、是否有任务在跑、定时设置和今天单独刷过的关卡。",
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -60,6 +90,13 @@ class Action:
         """run_daily.py arguments for actions that start MAA, else None."""
         if self.tool == "run_daily":
             return ["run_daily.py"]
+        if self.tool == "award":
+            return ["run_daily.py", "--award"]
+        if self.tool == "rogue":
+            return ["run_daily.py", "--rogue", self.args["theme"], "--mode", str(self.args["mode"]),
+                    "--runs", str(self.args["runs"])]
+        if self.tool == "reclaim":
+            return ["run_daily.py", "--reclaim", str(self.args["mode"]), "--minutes", str(self.args["minutes"])]
         if self.tool != "fight":
             return None
         if self.needs_confirmation and not self.confirmed:
@@ -76,15 +113,61 @@ class Action:
         return args
 
 
-def build_action(tool, args=None):
-    """Validate a tool call from the rules or the model and return an Action."""
+# Used when the launcher has no saved choice yet; the same defaults as its pages.
+DEFAULT_CHOICES = {"rogue": {"theme": "JieGarden", "mode": 0, "runs": 5}, "reclaim": {"mode": 0, "minutes": 60}}
+
+
+def _valid_choices(kind):
+    import run_daily  # Only the constants; nothing runs here.
+
+    if kind == "rogue":
+        return {"theme": lambda v: v in run_daily.ROGUE_THEMES, "mode": lambda v: v in run_daily.ROGUE_MODES,
+                "runs": lambda v: type(v) is int and 1 <= v <= run_daily.MAX_ROGUE_RUNS}
+    return {"mode": lambda v: v in run_daily.RECLAIM_MODES, "minutes": lambda v: v in run_daily.RECLAIM_MINUTES}
+
+
+def _play_action(tool, args, last):
+    """集成战略 / 生息演算: what the player did not say comes from the launcher's last choice."""
+    import run_daily
+
+    checks = _valid_choices(tool)
+    unknown = set(args) - set(checks)
+    if unknown:
+        raise ToolError("不支持这些设置：" + "、".join(sorted(unknown)))
+    saved = last.get(tool) if isinstance(last, dict) and isinstance(last.get(tool), dict) else {}
+    merged = dict(DEFAULT_CHOICES[tool])
+    merged.update({k: v for k, v in saved.items() if k in checks and checks[k](v)})  # Skip broken saved values.
+    merged.update(args)
+    if tool == "rogue":
+        try:
+            run_daily.rogue_profile(merged["theme"], merged["mode"], merged["runs"])
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
+        summary = (f"集成战略（{run_daily.ROGUE_THEMES[merged['theme']]} · {run_daily.ROGUE_MODES[merged['mode']]}"
+                   f" · {merged['runs']} 局）")
+        return Action("rogue", merged, summary)
+    if not checks["minutes"](merged["minutes"]):
+        raise ToolError("生息演算只能刷 1、2 或 4 小时。")
+    if not checks["mode"](merged["mode"]):
+        raise ToolError("生息演算可以“进出关卡”或“做道具”。")
+    summary = f"刷生息演算（{run_daily.RECLAIM_MODES[merged['mode']]} · {merged['minutes'] // 60} 小时）"
+    return Action("reclaim", merged, summary)
+
+
+def build_action(tool, args=None, last=None):
+    """Validate a tool call from the rules or the model and return an Action.
+
+    last: the launcher's saved choices, {"rogue": {...}, "reclaim": {...}}, for what was not said.
+    """
     args = dict(args or {})
     if tool not in TOOL_NAMES:
         raise ToolError(f"没有「{tool}」这个功能。")
+    if tool in ("rogue", "reclaim"):
+        return _play_action(tool, args, last)
     if tool != "fight":
         if args:
             raise ToolError(f"{tool} 不需要参数。")
-        summary = {"run_daily": "清日常", "get_status": "查看状态", "stop": "停止当前任务"}[tool]
+        summary = {"run_daily": "清日常", "award": "领奖励", "get_status": "查看状态", "stop": "停止当前任务"}[tool]
         return Action(tool, {}, summary)
     unknown = set(args) - {"stage", "times", "medicine", "stone"}
     if unknown:

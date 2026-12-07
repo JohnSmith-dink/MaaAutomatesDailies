@@ -15,7 +15,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.21.1.0")]
+[assembly: AssemblyVersion("0.21.2.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -311,7 +311,8 @@ namespace MaaAutomatesDailies
     internal sealed class CommandFailed : Exception
     {
         internal readonly int ExitCode;
-        internal CommandFailed(int code, string reason) : base("退出码 " + code + "。" + reason) { ExitCode = code; }
+        internal readonly string Reason;
+        internal CommandFailed(int code, string reason) : base("退出码 " + code + "。" + reason) { ExitCode = code; Reason = reason; }
     }
 
     // Each command receives its own non-inheritable job handle, held only by the GUI.

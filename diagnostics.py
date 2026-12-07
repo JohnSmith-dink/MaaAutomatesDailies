@@ -92,6 +92,10 @@ def export_diagnostics(output_dir=None, *, state_dir=None, app_dir=None, launche
             log_file = logs_dir / f"{day_str}.log"
             if log_file.is_file():
                 add_text_file(zf, f"logs/{day_str}.log", log_file)
+        # The launcher's own run log (button clicks, exit codes, messages shown on the page).
+        launcher_log = logs_dir / "launcher.log"
+        if launcher_log.is_file():
+            add_text_file(zf, "logs/launcher.log", launcher_log)
 
         # 3. Last 7 days of run records under runs/ (exclude notifications/ tokens and lock/tmp files)
         valid_days = {(today - timedelta(days=i)).isoformat() for i in range(7)}

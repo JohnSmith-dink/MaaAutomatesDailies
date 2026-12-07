@@ -167,6 +167,9 @@ class DiagnosticsExportTests(unittest.TestCase):
                 f"Yesterday path /Users/{secret_user}/Downloads\n", encoding="utf-8"
             )
             (state / "logs/2026-12-01.log").write_text("too old log\n", encoding="utf-8")
+            (state / "logs/launcher.log").write_text(
+                f"2026-12-05 13:59:00  退出码 1。C:\\Users\\{secret_user}\\MAA\\MAA.exe failed\n", encoding="utf-8"
+            )
             (state / "runs/mumu-0/2026-12-05/history.jsonl").write_text(
                 f'["2026-12-05T12:00:00+08:00","C:\\\\Users\\\\{secret_user}\\\\MAA"]\n', encoding="utf-8"
             )
@@ -206,6 +209,8 @@ class DiagnosticsExportTests(unittest.TestCase):
                     self.assertNotIn(secret_user.lower(), content.lower(), f"Username leaked in {member}")
                 self.assertIn("<user>", zf.read("logs/2026-12-05.log").decode("utf-8"))
                 self.assertIn("<user>", zf.read("config/config.local.json").decode("utf-8"))
+                self.assertIn("logs/launcher.log", names)
+                self.assertIn("<user>", zf.read("logs/launcher.log").decode("utf-8"))
 
 
 if __name__ == "__main__":

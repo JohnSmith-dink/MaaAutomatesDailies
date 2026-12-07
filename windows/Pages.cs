@@ -245,7 +245,10 @@ namespace MaaAutomatesDailies
                 buttons.Children.Add(new UiButton("问题反馈", ButtonKind.Normal, false, false, OpenFeedbackPage) { Margin = new Thickness(0, 0, 10, 8) });
                 buttons.Children.Add(new UiButton(logOpen ? "收起运行日志" : "运行日志", ButtonKind.Normal, false, false,
                     () => { logOpen = !logOpen; Render(); }) { Margin = new Thickness(0, 0, 10, 8) });
-                return Ui.CardBox(Ui.Stack(12, Ui.Tag("没清完", Ui.Err), Ui.H2(msg.title), Ui.Sub(msg.advice), buttons), "err");
+                var failedBody = Ui.Stack(12, Ui.Tag("没清完", Ui.Err), Ui.H2(msg.title), Ui.Sub(msg.advice));
+                if (!String.IsNullOrEmpty(sessionFailureDetail)) failedBody.Children.Add(Ui.Text(sessionFailureDetail, 13, Ui.Ink3));
+                failedBody.Children.Add(buttons);
+                return Ui.CardBox(failedBody, "err");
             }
             if (state == "noemu")
                 return Ui.CardBox(Ui.Stack(12, Ui.Tag("还不能运行", Ui.Warn), Ui.H2("找不到之前选的模拟器"),

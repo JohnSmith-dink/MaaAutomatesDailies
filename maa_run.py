@@ -264,8 +264,10 @@ def run(args, parent_lost=None):
     fight_plan = getattr(args, "fight_plan", None)
     use_expiring = bool(getattr(args, "use_expiring_medicine", False))
     day = getattr(args, "game_day", None) or current_game_day()
+    options = getattr(args, "daily_options", None)
     tasks, _active_plan, fallback_stages, modified = apply_fight_plan(
-        raw_tasks, configured_plan=fight_plan, use_expiring_medicine=use_expiring, day=day
+        raw_tasks, configured_plan=fight_plan, use_expiring_medicine=use_expiring, day=day,
+        daily_options=json.loads(options) if options else None,
     )
     profile_digest = effective_profile_digest(profile_bytes, tasks, fallback_stages, modified=modified)
     if getattr(args, "expected_profile_sha256", None) and profile_digest != args.expected_profile_sha256:
@@ -590,6 +592,7 @@ def main():
     parser.add_argument("--tasks", type=Path, default=PROFILE)
     parser.add_argument("--fight-plan", choices=list(VALID_FIGHT_PLANS), default=None)
     parser.add_argument("--use-expiring-medicine", action="store_true")
+    parser.add_argument("--daily-options", help="JSON of the launcher's 日常 page choices")
     parser.add_argument("--game-day", default=None)
     parser.add_argument("--expected-profile-sha256", help=argparse.SUPPRESS)
     parser.add_argument("--client-type", choices=["Official", "Bilibili"], default="Official")

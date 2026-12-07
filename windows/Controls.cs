@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -600,4 +601,233 @@ namespace MaaAutomatesDailies
             });
         }
     }
+
+    // Base for the paged window's clickable pieces: mouse, Enter/Space, hover and focus states.
+    internal abstract class Clickable : Border
+    {
+        internal Action Clicked;
+        protected bool Pressed;
+
+        protected Clickable()
+        {
+            Cursor = Cursors.Hand;
+            Focusable = true;
+            FocusVisualStyle = null;
+            SnapsToDevicePixels = true;
+            IsEnabledChanged += delegate { Opacity = IsEnabled ? 1.0 : 0.45; Cursor = IsEnabled ? Cursors.Hand : Cursors.Arrow; Paint(); };
+            MouseEnter += delegate { Paint(); };
+            MouseLeave += delegate { Pressed = false; Paint(); };
+            GotKeyboardFocus += delegate { Paint(); };
+            LostKeyboardFocus += delegate { Paint(); };
+            MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) {
+                if (!IsEnabled) return;
+                Pressed = true;
+                CaptureMouse();
+                Paint();
+                e.Handled = true;
+            };
+            MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) {
+                if (!Pressed) return;
+                Pressed = false;
+                ReleaseMouseCapture();
+                Paint();
+                e.Handled = true;
+                if (IsEnabled && IsMouseOver) Fire();
+            };
+            KeyDown += delegate(object s, KeyEventArgs e) {
+                if (IsEnabled && (e.Key == Key.Enter || e.Key == Key.Space)) { e.Handled = true; Fire(); }
+            };
+        }
+
+        private void Fire()
+        {
+            if (Clicked != null) Clicked();
+        }
+
+        protected bool Focused { get { return IsKeyboardFocused; } }
+        protected abstract void Paint();
+    }
+
+    internal enum ButtonKind { Normal, Primary, Danger }
+
+    internal sealed class UiButton : Clickable
+    {
+        private readonly ButtonKind kind;
+        private readonly TextBlock label;
+
+        internal UiButton(string text, ButtonKind kind = ButtonKind.Normal, bool small = false, bool big = false, Action onClick = null)
+        {
+            this.kind = kind;
+            Clicked = onClick;
+            CornerRadius = new CornerRadius(9);
+            BorderThickness = new Thickness(1);
+            HorizontalAlignment = HorizontalAlignment.Left;
+            MinHeight = small ? 36 : big ? 52 : 44;
+            Padding = small ? new Thickness(12, 5, 12, 5) : big ? new Thickness(28, 12, 28, 12) : new Thickness(16, 9, 16, 9);
+            label = new TextBlock {
+                Text = text ?? "", FontFamily = Theme.UiFont, FontSize = small ? 13 : big ? 16 : 14,
+                FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            Child = label;
+            Paint();
+        }
+
+        internal string Text { get { return label.Text; } set { label.Text = value ?? ""; } }
+
+        protected override void Paint()
+        {
+            bool hot = IsEnabled && (IsMouseOver || Pressed);
+            if (kind == ButtonKind.Primary)
+            {
+                Background = hot ? Ui.AccHi : Ui.Acc;
+                BorderBrush = Focused ? Ui.Ink : Background;
+                label.Foreground = Ui.OnAcc;
+            }
+            else
+            {
+                Background = hot ? Ui.CardHover : Ui.Card2;
+                BorderBrush = Focused ? Ui.Acc : kind == ButtonKind.Danger ? Ui.ErrLine : hot ? Ui.LineHover : Ui.Line2;
+                label.Foreground = kind == ButtonKind.Danger ? Ui.Err : Ui.Ink;
+            }
+        }
+    }
+
+    // A choice in a group: pressed shows the cyan outline. Optional second line in small text.
+    internal sealed class Seg : Clickable
+    {
+        private readonly TextBlock title;
+        private readonly TextBlock note;
+        private bool on;
+
+        internal Seg(string text, string sub, bool on, Action onClick, bool boldTitle = false)
+        {
+            this.on = on;
+            Clicked = onClick;
+            CornerRadius = new CornerRadius(9);
+            BorderThickness = new Thickness(1);
+            MinHeight = 42;
+            Padding = new Thickness(14, 8, 14, 8);
+            title = new TextBlock { Text = text ?? "", FontFamily = Theme.UiFont, FontSize = boldTitle ? 15 : 14,
+                FontWeight = boldTitle ? FontWeights.SemiBold : FontWeights.Normal, TextWrapping = TextWrapping.Wrap };
+            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            stack.Children.Add(title);
+            if (!String.IsNullOrEmpty(sub))
+            {
+                note = new TextBlock { Text = sub, FontFamily = Theme.UiFont, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+                stack.Children.Add(note);
+            }
+            Child = stack;
+            AutomationProperties.SetName(this, text);
+            Paint();
+        }
+
+        internal bool On { get { return on; } set { on = value; Paint(); } }
+
+        protected override void Paint()
+        {
+            bool hot = IsEnabled && IsMouseOver;
+            Background = on ? Ui.AccSoft : Ui.Card;
+            BorderBrush = on || Focused ? Ui.Acc : hot ? Ui.LineHover : Ui.Line2;
+            title.Foreground = on ? Ui.AccInk : Ui.Ink;
+            if (note != null) note.Foreground = on ? Ui.AccInk : Ui.Ink3;
+        }
+    }
+
+    // An on/off switch (46×28).
+    internal sealed class UiSwitch : Clickable
+    {
+        private readonly Border knob;
+        private bool on;
+        internal Action<bool> Toggled;
+
+        internal UiSwitch(bool on, string name, Action<bool> toggled)
+        {
+            this.on = on;
+            Toggled = toggled;
+            Width = 46;
+            Height = 28;
+            CornerRadius = new CornerRadius(14);
+            VerticalAlignment = VerticalAlignment.Center;
+            HorizontalAlignment = HorizontalAlignment.Left;
+            knob = new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(10), Background = Ui.Knob,
+                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+            Child = knob;
+            AutomationProperties.SetName(this, name);
+            Clicked = delegate {
+                this.on = !this.on;
+                Paint();
+                if (Toggled != null) Toggled(this.on);
+            };
+            Paint();
+        }
+
+        internal bool On { get { return on; } }
+
+        protected override void Paint()
+        {
+            Background = on ? Ui.Acc : Ui.LineHover;
+            BorderThickness = new Thickness(Focused ? 2 : 0);
+            BorderBrush = Ui.Ink;
+            knob.Margin = new Thickness(on ? 22 - (Focused ? 2 : 0) : 4 - (Focused ? 2 : 0), 0, 0, 0);
+        }
+    }
+
+    // A side-menu entry.
+    internal sealed class NavItem : Clickable
+    {
+        private readonly TextBlock label;
+        private bool current;
+
+        internal NavItem(string text, Action onClick)
+        {
+            Clicked = onClick;
+            CornerRadius = new CornerRadius(8);
+            MinHeight = 42;
+            Padding = new Thickness(12, 10, 12, 10);
+            label = new TextBlock { Text = text, FontFamily = Theme.UiFont, FontSize = 14, VerticalAlignment = VerticalAlignment.Center };
+            Child = label;
+            AutomationProperties.SetName(this, text);
+            Paint();
+        }
+
+        internal bool Current { get { return current; } set { current = value; Paint(); } }
+
+        protected override void Paint()
+        {
+            bool hot = IsMouseOver || Focused;
+            Background = current ? Ui.AccSoft : hot ? Ui.Card : Brushes.Transparent;
+            label.Foreground = current ? Ui.AccInk : hot ? Ui.Ink : Ui.Ink2;
+            label.FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+    }
+
+    // A thin progress bar; a negative value shows an empty track.
+    internal sealed class ThinBar : Border
+    {
+        private readonly ColumnDefinition done = new ColumnDefinition { Width = new GridLength(0, GridUnitType.Star) };
+        private readonly ColumnDefinition left = new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) };
+
+        internal ThinBar(double height = 6)
+        {
+            Height = height;
+            CornerRadius = new CornerRadius(height / 2);
+            Background = Ui.Line;
+            ClipToBounds = true;
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(done);
+            grid.ColumnDefinitions.Add(left);
+            var fill = new Border { Background = Ui.Acc, CornerRadius = new CornerRadius(height / 2) };
+            grid.Children.Add(fill);
+            Child = grid;
+        }
+
+        internal void Set(int percent)
+        {
+            double p = Math.Max(0, Math.Min(100, percent));
+            done.Width = new GridLength(p, GridUnitType.Star);
+            left.Width = new GridLength(100 - p, GridUnitType.Star);
+        }
+    }
 }
+

@@ -15,7 +15,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.18.0.0")]
+[assembly: AssemblyVersion("0.19.0.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -208,6 +208,31 @@ namespace MaaAutomatesDailies
         public bool logon_prompt_dismissed { get; set; }
         public string fight_plan { get; set; }
         public bool use_expiring_medicine { get; set; }
+        public DailyOptions daily { get; set; }
+    }
+
+    // The 日常 page's choices, saved as "daily" in config.local.json (read by maa_config.apply_daily_options).
+    internal sealed class DailyOptions
+    {
+        public bool infrast { get; set; }
+        public bool recruit { get; set; }
+        public bool fight { get; set; }
+        public bool mall { get; set; }
+        public bool award { get; set; }
+        public string drones { get; set; }
+        public int recruit_times { get; set; }
+        public bool mall_buy { get; set; }
+        public bool award_mail { get; set; }
+        public string fight_stage { get; set; }
+
+        public DailyOptions()
+        {
+            infrast = recruit = fight = mall = award = true;
+            drones = "Money";
+            recruit_times = 4;
+            mall_buy = true;
+            fight_stage = "";
+        }
     }
 
     internal sealed class StageMessage

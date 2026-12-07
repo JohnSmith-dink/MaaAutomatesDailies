@@ -6,12 +6,19 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 
 
 CONFIG_FILE = Path(__file__).with_name("config.local.json")
 STATE_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "MAA-Daily"
 CST = timezone(timedelta(hours=8))
-VALID_FIGHT_PLANS = ("last", "resource", "1-7", "custom")
+VALID_FIGHT_PLANS = ("last", "resource", "1-7", "stage", "custom")
+STAGE_PATTERN = re.compile(r"[A-Z0-9]{1,4}(?:-[A-Z0-9]{1,3}){1,2}")
+
+# The 日常 page: which tasks run and the few parameters a player picks there.
+# Defaults reproduce daily_tasks.json exactly, so an untouched config changes nothing.
+DAILY_TASK_NAMES = {"infrast": "Infrast", "recruit": "Recruit", "fight": "Fight", "mall": "Mall", "award": "Award"}
+DRONE_USES = ("Money", "CombatRecord", "_NotUse")
 
 
 @dataclass(frozen=True)
@@ -21,6 +28,7 @@ class Settings:
     instance: str  # MuMu's CLI options and JSON object keys use strings.
     fight_plan: str | None = None
     use_expiring_medicine: bool = False
+    daily_options: str = ""  # Canonical JSON of the config's "daily" object; "" when absent.
 
 
 def current_game_day(now=None):
@@ -52,8 +60,12 @@ def resolve_fight_plan(configured_plan, tasks):
     return "last" if is_factory_default_fight(tasks) else "custom"
 
 
-def fight_plan_stages(plan, day=None):
+def fight_plan_stages(plan, day=None, stage=None):
     """Return (primary_stage, fallback_stages) for a built-in fight plan on the given game day."""
+    if plan == "stage":
+        if isinstance(stage, str) and STAGE_PATTERN.fullmatch(stage.strip().upper()):
+            return stage.strip().upper(), ["1-7"]
+        plan = "last"
     if plan == "last":
         return "", ["1-7"]
     if plan == "resource":
@@ -67,13 +79,38 @@ def fight_plan_stages(plan, day=None):
     return None, []
 
 
-def apply_fight_plan(tasks, *, configured_plan=None, use_expiring_medicine=False, day=None):
-    """Apply fight plan to a copy of tasks, returning (effective_tasks, plan, fallbacks, modified)."""
+def apply_daily_options(tasks, options):
+    """Apply the 日常 page choices to a copy of tasks, returning (effective_tasks, modified)."""
     effective = {name: dict(params) for name, params in tasks.items()}
-    plan = resolve_fight_plan(configured_plan, effective)
+    if not isinstance(options, dict):
+        return effective, False
+    for key, name in DAILY_TASK_NAMES.items():
+        if options.get(key) is False:
+            effective.pop(name, None)
+    infrast = effective.get("Infrast")
+    if infrast is not None and options.get("drones") in DRONE_USES:
+        infrast["drones"] = options["drones"]
+    recruit = effective.get("Recruit")
+    times = options.get("recruit_times")
+    if recruit is not None and type(times) is int and 1 <= times <= 4:
+        recruit["times"] = times
+    mall = effective.get("Mall")
+    if mall is not None and options.get("mall_buy") is False:
+        mall["shopping"] = False
+    award = effective.get("Award")
+    if award is not None and options.get("award_mail") is True:
+        award["mail"] = True
+    return effective, effective != tasks
+
+
+def apply_fight_plan(tasks, *, configured_plan=None, use_expiring_medicine=False, day=None, daily_options=None):
+    """Apply 日常 options and the fight plan to a copy of tasks, returning (effective_tasks, plan, fallbacks, modified)."""
+    effective, options_modified = apply_daily_options(tasks, daily_options)
+    # Resolve against the file as shipped: switching tasks off is not a hand-edited Fight.
+    plan = resolve_fight_plan(configured_plan, tasks)
     if plan == "custom" or "Fight" not in effective:
-        return effective, plan, [], False
-    stage, fallbacks = fight_plan_stages(plan, day=day)
+        return effective, plan, [], options_modified
+    stage, fallbacks = fight_plan_stages(plan, day=day, stage=(daily_options or {}).get("fight_stage"))
     fight = dict(effective["Fight"])
     fight["stage"] = stage
     fight["stone"] = 0
@@ -127,4 +164,11 @@ def load_config(path=CONFIG_FILE):
     if isinstance(raw_plan, str) and raw_plan.strip().lower() in VALID_FIGHT_PLANS:
         fight_plan = raw_plan.strip().lower()
     use_expiring = data.get("use_expiring_medicine") is True
-    return Settings(directory("maa_dir"), directory("mumu_dir"), str(instance), fight_plan, use_expiring)
+    daily = data.get("daily")
+    options = json.dumps(daily, ensure_ascii=False, sort_keys=True, separators=(",", ":")) if isinstance(daily, dict) else ""
+    return Settings(directory("maa_dir"), directory("mumu_dir"), str(instance), fight_plan, use_expiring, options)
+
+
+def parse_daily_options(settings):
+    """The parsed "daily" object of a Settings, or None."""
+    return json.loads(settings.daily_options) if getattr(settings, "daily_options", "") else None

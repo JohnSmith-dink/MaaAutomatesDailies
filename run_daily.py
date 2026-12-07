@@ -32,6 +32,7 @@ if __name__ == "__main__":
 
 import argparse
 import contextlib
+import dataclasses
 from datetime import datetime, timedelta, timezone
 import hashlib
 import ipaddress
@@ -44,7 +45,8 @@ import time
 from game_update import PACKAGE, ResourceDownloadInProgress, adb_command, ensure_game, verify_resources
 from daily_notifications import DailyAttempt, clear_resolved, notification_folder, notify_once
 from login_ticket import issue_ticket, valid_ticket
-from maa_config import STATE_DIR, Settings, apply_fight_plan, effective_profile_digest, load_config
+from maa_config import (STAGE_PATTERN, STATE_DIR, Settings, apply_fight_plan, effective_profile_digest, load_config,
+                        parse_daily_options)
 from maa_run import DeviceConnectionError, needs_official_login
 from mad_progress import PREFIX as MAD_PREFIX, clear_active_run, emit_error, emit_event, emit_progress, emit_setup_row, gui_enabled
 from run_history import STAGES, problem, record
@@ -459,6 +461,8 @@ def run(check, attempt=None, *, profile_digest=None):
         args += ["--fight-plan", settings.fight_plan]
     if settings.use_expiring_medicine:
         args += ["--use-expiring-medicine"]
+    if settings.daily_options:
+        args += ["--daily-options", settings.daily_options]
     if profile_digest is not None:
         if game_day() != day:
             raise InactiveLoginReminder("The game day ended before the daily queue resumed.")
@@ -506,7 +510,7 @@ def run(check, attempt=None, *, profile_digest=None):
         LOG.info("Daily routine completed for %s.", day)
 
 
-FIGHT_STAGE_PATTERN = re.compile(r"[A-Z0-9]{1,4}(?:-[A-Z0-9]{1,3}){1,2}")
+FIGHT_STAGE_PATTERN = STAGE_PATTERN
 MAX_FIGHT_TIMES = 999
 MAX_SANITY_ITEMS = 99
 
@@ -524,7 +528,9 @@ def fight_profile(stage, times=None, *, medicine=0, stone=0, use_expiring_medici
     confirmation sets.
     """
     stage = str(stage or "").strip().upper()
-    if not FIGHT_STAGE_PATTERN.fullmatch(stage):
+    if stage == "LAST":
+        stage = ""  # MAA's empty stage: whatever the game last fought.
+    elif not FIGHT_STAGE_PATTERN.fullmatch(stage):
         raise ValueError(f"无法识别的关卡名：{stage or '（空）'}")
     if times is not None and not (isinstance(times, int) and 1 <= times <= MAX_FIGHT_TIMES):
         raise ValueError(f"作战次数需在 1 到 {MAX_FIGHT_TIMES} 之间")
@@ -558,12 +564,47 @@ def run_fight(stage, times=None, *, medicine=0, stone=0, allow_sanity_items=Fals
         attempt = DailyAttempt(game_day())
     settings = attempt.settings or load_config()
     attempt.settings = settings
-    attempt.instance = settings.instance
     profile = fight_profile(stage, times, medicine=medicine, stone=stone,
                             use_expiring_medicine=settings.use_expiring_medicine,
                             allow_sanity_items=allow_sanity_items)
     stage = profile["Fight"]["stage"]
-    label = f"{stage} ×{times}" if times else f"{stage}（用完理智）"
+    name = stage or "上次作战"
+    label = f"{name} ×{times}" if times else f"{name}（用完理智）"
+    progress = run_oneoff(profile, "开始作战：" + label, "正在作战：" + label, attempt)
+    skipped = progress.get("skipped") if isinstance(progress.get("skipped"), dict) else {}
+    result = {"stage": name, "times": times, "medicine": medicine, "stone": stone,
+              "finished_at": datetime.now(CST).isoformat(), "skipped": skipped.get("Fight", "")}
+    write_json(attempt.fight_folder / "result.json", result)
+    fight_note(attempt.fight_folder, ("作战未进行：" + result["skipped"]) if result["skipped"] else "作战完成：" + label)
+    LOG.info("One-off fight finished: %s", json.dumps(result, ensure_ascii=False))
+    return result
+
+
+def award_profile(settings):
+    """Collect rewards only, with the mail choice from the 日常 page."""
+    award = {"award": True}
+    if (parse_daily_options(settings) or {}).get("award_mail") is True:
+        award["mail"] = True
+    return {"StartUp": {}, "Award": award}
+
+
+def run_award(attempt=None):
+    """Collect rewards outside the daily queue. The emulator stays on afterwards."""
+    if attempt is None:
+        attempt = DailyAttempt(game_day())
+    settings = attempt.settings or load_config()
+    attempt.settings = settings
+    run_oneoff(award_profile(settings), "开始领取奖励", "正在领取奖励", attempt)
+    write_json(attempt.fight_folder / "result.json", {"award": True, "finished_at": datetime.now(CST).isoformat()})
+    fight_note(attempt.fight_folder, "已领取奖励")
+    LOG.info("Rewards collected outside the daily queue.")
+    return {"award": True}
+
+
+def run_oneoff(profile, start_note, progress_label, attempt):
+    """Run a StartUp + one task profile on the configured emulator; returns MAA's checkpoint."""
+    settings = attempt.settings
+    attempt.instance = settings.instance
     folder = (STATE / "runs" / f"mumu-{settings.instance}" / attempt.day / "fights"
               / datetime.now(CST).strftime("%H%M%S"))
     folder.mkdir(parents=True, exist_ok=True)
@@ -575,24 +616,17 @@ def run_fight(stage, times=None, *, medicine=0, stone=0, allow_sanity_items=Fals
     def note(text):
         fight_note(folder, text)
 
-    adb, serial, _game, _recovered = prepare_device(settings, attempt, False, start_note="开始作战：" + label,
-                                                    note=note)
+    adb, serial, _game, _recovered = prepare_device(settings, attempt, False, start_note=start_note, note=note)
     args = ["--maa-dir", settings.maa_dir, "--adb", adb, "--serial", serial,
             "--client-type", "Official", "--checkpoint", checkpoint, "--parent-pid", str(os.getpid()),
             "--game-day", attempt.day, "--tasks", tasks_file, "--fight-plan", "custom"]
     attempt.stage = "Tasks"
-    emit_progress("daily", "正在作战：" + label, state_dir=STATE, persist=True)
+    emit_progress("daily", progress_label, state_dir=STATE, persist=True)
     run_module("maa_run.py", args, attempt, note=note)
     progress = json.loads(checkpoint.read_text(encoding="utf-8"))
     if progress.get("queue_complete") is not True:
-        raise RuntimeError("MAA did not confirm completion of the fight.")
-    skipped = progress.get("skipped") if isinstance(progress.get("skipped"), dict) else {}
-    result = {"stage": stage, "times": times, "medicine": medicine, "stone": stone,
-              "finished_at": datetime.now(CST).isoformat(), "skipped": skipped.get("Fight", "")}
-    write_json(folder / "result.json", result)
-    note(("作战未进行：" + result["skipped"]) if result["skipped"] else "作战完成：" + label)
-    LOG.info("One-off fight finished: %s", json.dumps(result, ensure_ascii=False))
-    return result
+        raise RuntimeError("MAA did not confirm completion of the run.")
+    return progress
 
 
 def reminder_settings(day, instance, token):
@@ -605,8 +639,7 @@ def reminder_settings(day, instance, token):
         config = load_config()
     except (OSError, ValueError):
         return None
-    settings = Settings(config.maa_dir, config.mumu_dir, instance,
-                        config.fight_plan, config.use_expiring_medicine)
+    settings = dataclasses.replace(config, instance=instance)
     folder = STATE / "runs" / ("mumu-" + instance) / day
     if (folder / "success.json").exists() or not valid_ticket(STATE, day, settings, token):
         return None
@@ -678,6 +711,7 @@ def resume_login(attempt, reminder):
                 configured_plan=settings.fight_plan,
                 use_expiring_medicine=settings.use_expiring_medicine,
                 day=attempt.day,
+                daily_options=parse_daily_options(settings),
             )
             digest = effective_profile_digest(raw_bytes, effective_tasks, fallback_stages, modified=modified)
             if reminder_settings(*reminder) != settings:
@@ -906,8 +940,11 @@ def main_fight(args):
         configure_logging(attempt.day)
         with single_run():
             try:
-                run_fight(args.fight, args.times, medicine=args.medicine, stone=args.stone,
-                          allow_sanity_items=args.confirm_sanity_items, attempt=attempt)
+                if args.award:
+                    run_award(attempt)
+                else:
+                    run_fight(args.fight, args.times, medicine=args.medicine, stone=args.stone,
+                              allow_sanity_items=args.confirm_sanity_items, attempt=attempt)
             except Exception as exc:
                 login = isinstance(exc, LoginRequired)
                 if isinstance(exc, ValueError):
@@ -942,7 +979,8 @@ def main(*, installed=False):
     mode.add_argument("--resume-login", nargs=3, metavar=("GAME_DAY", "INSTANCE", "TICKET"),
                       help=argparse.SUPPRESS)
     mode.add_argument("--wait-login", action="store_true", help=argparse.SUPPRESS)
-    mode.add_argument("--fight", metavar="STAGE", help="Fight one stage outside the daily queue.")
+    mode.add_argument("--fight", metavar="STAGE", help="Fight one stage outside the daily queue (LAST: the last stage fought).")
+    mode.add_argument("--award", action="store_true", help="Collect rewards outside the daily queue.")
     mode.add_argument("--setup-game", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument("--setup-login", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--apk", type=Path, help=argparse.SUPPRESS)
@@ -955,7 +993,7 @@ def main(*, installed=False):
     args = parser.parse_args()
     if args.fight is None and (args.times is not None or args.medicine or args.stone or args.confirm_sanity_items):
         parser.error("--times, --medicine, --stone and --confirm-sanity-items need --fight")
-    if args.fight is not None:
+    if args.fight is not None or args.award:
         return main_fight(args)
     if args.setup_game or args.setup_login:
         return main_setup(args)

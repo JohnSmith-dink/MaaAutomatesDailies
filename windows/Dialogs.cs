@@ -110,7 +110,7 @@ namespace MaaAutomatesDailies
         internal static Grid BuildFrame(Window win, bool isMainWindow, string dialogTitle, bool canMinimize, bool canResize)
         {
             win.WindowStyle = WindowStyle.None;
-            win.Background = isMainWindow ? (Brush)Theme.WindowBgGradient : Theme.DialogDarkBg;
+            win.Background = isMainWindow ? (Brush)Ui.Bg : Theme.DialogDarkBg;
             win.Foreground = Theme.TextPrimary;
             win.FontFamily = Theme.UiFont;
             win.Icon = Theme.AppWindowIcon;
@@ -118,7 +118,7 @@ namespace MaaAutomatesDailies
             win.SnapsToDevicePixels = true;
             TextOptions.SetTextFormattingMode(win, TextFormattingMode.Ideal);
 
-            double barHeight = isMainWindow ? 36.0 : 34.0;
+            double barHeight = isMainWindow ? 40.0 : 34.0;
             var chrome = new WindowChrome {
                 CaptionHeight = barHeight,
                 CornerRadius = new CornerRadius(0),
@@ -132,31 +132,11 @@ namespace MaaAutomatesDailies
             var outerBorder = new Border {
                 BorderBrush = Theme.WindowOuterBorder,
                 BorderThickness = new Thickness(1),
-                Background = isMainWindow ? (Brush)Theme.WindowBgGradient : Theme.DialogDarkBg,
+                Background = isMainWindow ? (Brush)Ui.Bg : Theme.DialogDarkBg,
                 ClipToBounds = true
             };
 
             var canvasLayer = new Grid { ClipToBounds = true };
-
-            if (isMainWindow)
-            {
-                // Subtle 1px diagonal shimmer line around 44% width + light bottom vignette
-                var shimmerHost = new Canvas { IsHitTestVisible = false };
-                var shimmerLine = new Line {
-                    Stroke = Theme.DiagonalShimmer,
-                    StrokeThickness = 1,
-                    X1 = 310, Y1 = 0,
-                    X2 = 250, Y2 = 900
-                };
-                shimmerHost.Children.Add(shimmerLine);
-                canvasLayer.Children.Add(shimmerHost);
-
-                var vignette = new Border {
-                    Background = Theme.BottomVignette,
-                    IsHitTestVisible = false
-                };
-                canvasLayer.Children.Add(vignette);
-            }
 
             var rootGrid = new Grid();
             rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(barHeight) });
@@ -167,38 +147,17 @@ namespace MaaAutomatesDailies
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24, 0, 0, 0) };
+            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
             if (isMainWindow)
             {
+                barGrid.Background = Ui.Side;
                 left.Children.Add(new TextBlock {
-                    Text = "MAD",
-                    Foreground = Theme.TextPrimary,
-                    FontFamily = Theme.UiFont,
-                    FontSize = 12.5,
-                    FontWeight = FontWeights.Bold,
-                    VerticalAlignment = VerticalAlignment.Center
+                    Text = "MAD", Foreground = Ui.Ink, FontFamily = Ui.NumFont, FontSize = 13,
+                    FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0)
                 });
                 left.Children.Add(new TextBlock {
-                    Text = " / ",
-                    Foreground = Theme.TextMuted,
-                    FontFamily = Theme.UiFont,
-                    FontSize = 12,
+                    Text = "方舟日常托管", Foreground = Ui.Ink2, FontFamily = Theme.UiFont, FontSize = 13,
                     VerticalAlignment = VerticalAlignment.Center
-                });
-                left.Children.Add(new TextBlock {
-                    Text = "方舟日常托管",
-                    Foreground = Theme.TextSecondary,
-                    FontFamily = Theme.UiFont,
-                    FontSize = 12,
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-                left.Children.Add(new TextBlock {
-                    Text = "本地运行 · 账号不出本机",
-                    Foreground = Theme.TextSubtle,
-                    FontFamily = Theme.UiFont,
-                    FontSize = 11,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(14, 0, 0, 0)
                 });
             }
             else
@@ -227,6 +186,12 @@ namespace MaaAutomatesDailies
 
             Grid.SetRow(barGrid, 0);
             rootGrid.Children.Add(barGrid);
+            if (isMainWindow)
+            {
+                var barLine = new Border { Height = 1, Background = Ui.Line, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
+                Grid.SetRow(barLine, 0);
+                rootGrid.Children.Add(barLine);
+            }
 
             var contentGrid = new Grid();
             Grid.SetRow(contentGrid, 1);
@@ -543,45 +508,6 @@ namespace MaaAutomatesDailies
             {
                 previewBtn.IsEnabled = (selectedIndex >= 0 && selectedIndex < devices.Count);
             }
-        }
-    }
-
-    // Dark borderless 7-day history log window
-    internal sealed class HistoryWindow : Window
-    {
-        private readonly TextBox logBox;
-
-        public HistoryWindow(Window owner, string initialText)
-        {
-            Title = "近七天记录";
-            Width = 660;
-            Height = 480;
-            MinWidth = 440;
-            MinHeight = 300;
-            WindowStartupLocation = owner != null && owner.IsVisible ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
-            if (owner != null && owner.IsVisible) Owner = owner;
-
-            var content = CleanChrome.BuildFrame(this, false, "近七天记录（北京时间）", true, true);
-            content.Margin = new Thickness(16, 4, 16, 16);
-            logBox = new TextBox {
-                Text = initialText ?? "",
-                IsReadOnly = true,
-                TextWrapping = TextWrapping.Wrap,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Background = Theme.InsetDark,
-                Foreground = Theme.TextPrimary,
-                BorderThickness = new Thickness(0),
-                FontFamily = Theme.MonoFont,
-                FontSize = 12,
-                Padding = new Thickness(12)
-            };
-            content.Children.Add(logBox);
-        }
-
-        public void UpdateReport(string text)
-        {
-            if (logBox.Text != text) logBox.Text = text ?? "";
         }
     }
 }

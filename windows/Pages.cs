@@ -79,6 +79,7 @@ namespace MaaAutomatesDailies
         // ==================== Persistent cards ====================
         private void BuildPersistentCards()
         {
+            InitChat();
             Ui.StyleField(otherStageBox);
             otherStageBox.TextChanged += delegate { SyncStageChoice(); };
             Ui.StyleField(maaBox);
@@ -215,6 +216,7 @@ namespace MaaAutomatesDailies
             two.Children.Add(left);
             two.Children.Add(weekCard);
             page.Children.Add(two);
+            page.Children.Add(ChatPanel());
             return page;
         }
 

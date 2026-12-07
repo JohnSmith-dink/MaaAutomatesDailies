@@ -25,6 +25,17 @@ def default_status():
     return info, status_module.describe(info)
 
 
+def saved_choices(config_path=None):
+    """The launcher's last 集成战略 / 生息演算 choices from config.local.json, or {}."""
+    from maa_config import CONFIG_FILE
+
+    try:
+        data = json.loads(Path(config_path or CONFIG_FILE).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def json_lines(session, source=sys.stdin, sink=sys.stdout):
     for line in source:
         line = line.strip()
@@ -73,7 +84,7 @@ def main(argv=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stdin.reconfigure(encoding="utf-8")
-    session = Session(status=default_status)
+    session = Session(status=default_status, last=saved_choices)
     (repl if args.repl else json_lines)(session)
     return 0
 

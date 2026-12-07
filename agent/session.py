@@ -18,10 +18,12 @@ class Session:
               {"type": "stop"}                                 the window stops its job
     """
 
-    def __init__(self, status=None, llm=None):
-        # status() returns (info, text); llm(text, session) returns (tool, args) or a reply str.
+    def __init__(self, status=None, llm=None, last=None):
+        # status() returns (info, text); llm(text, session) returns (tool, args) or a reply str;
+        # last() returns the launcher's saved 集成战略 / 生息演算 choices.
         self.status = status
         self.llm = llm
+        self.last = last
         self.pending = None
 
     def handle(self, message):
@@ -48,7 +50,7 @@ class Session:
         else:
             tool, args = found.tool, found.args
         try:
-            action = build_action(tool, args)
+            action = build_action(tool, args, self.last() if self.last is not None else None)
         except ToolError as exc:
             return [reply(str(exc))]
         return self.perform(action)

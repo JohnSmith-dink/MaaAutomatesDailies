@@ -252,6 +252,7 @@ def fight_results(state, instance, day):
                 last = ""
         results.append({
             "id": folder.name,
+            "kind": "award" if "Award" in profile else "fight",
             "stage": str(result.get("stage") or fight.get("stage") or ""),
             "times": result.get("times", fight.get("times")),
             "finished_at": str(result.get("finished_at") or ""),

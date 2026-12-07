@@ -119,7 +119,7 @@ namespace MaaAutomatesDailies
             if (sched == "daily")
             {
                 scheduleMode = "daily";
-                stateATimePicker.TimeString = "08:00";
+                dailyTimePicker.TimeString = "08:00";
             }
             else scheduleMode = "logon";
             if (sched == "off") SaveConfig();

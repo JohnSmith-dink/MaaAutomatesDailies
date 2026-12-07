@@ -235,4 +235,128 @@ namespace MaaAutomatesDailies
             };
         }
     }
+    // The paged window (v0.19): night background, cyan for go/done, amber for wait, coral for errors.
+    internal static class Ui
+    {
+        internal static readonly SolidColorBrush Bg = B(0x15, 0x19, 0x1D);
+        internal static readonly SolidColorBrush Side = B(0x11, 0x14, 0x17);
+        internal static readonly SolidColorBrush Card = B(0x1E, 0x23, 0x28);
+        internal static readonly SolidColorBrush Card2 = B(0x25, 0x2A, 0x30);
+        internal static readonly SolidColorBrush CardHover = B(0x2A, 0x30, 0x36);
+        internal static readonly SolidColorBrush Line = B(0x2C, 0x32, 0x38);
+        internal static readonly SolidColorBrush Line2 = B(0x36, 0x3D, 0x44);
+        internal static readonly SolidColorBrush LineHover = B(0x4A, 0x52, 0x5A);
+        internal static readonly SolidColorBrush Ink = B(0xE8, 0xEB, 0xEE);
+        internal static readonly SolidColorBrush Ink2 = B(0xA9, 0xB0, 0xB8);
+        internal static readonly SolidColorBrush Ink3 = B(0x8E, 0x96, 0x9F);
+        internal static readonly SolidColorBrush Acc = B(0x3C, 0xC4, 0xD0);
+        internal static readonly SolidColorBrush AccHi = B(0x6A, 0xD6, 0xDF);
+        internal static readonly SolidColorBrush AccSoft = B(0x16, 0x3A, 0x3F);
+        internal static readonly SolidColorBrush AccInk = B(0x8F, 0xE6, 0xED);
+        internal static readonly SolidColorBrush OnAcc = B(0x0B, 0x12, 0x16);
+        internal static readonly SolidColorBrush Warn = B(0xE0, 0xA3, 0x3A);
+        internal static readonly SolidColorBrush WarnBg = B(0x2B, 0x24, 0x16);
+        internal static readonly SolidColorBrush WarnLine = B(0x6B, 0x54, 0x26);
+        internal static readonly SolidColorBrush WarnInk = B(0xF0, 0xC0, 0x70);
+        internal static readonly SolidColorBrush Err = B(0xE2, 0x67, 0x5C);
+        internal static readonly SolidColorBrush ErrBg = B(0x2E, 0x1C, 0x1B);
+        internal static readonly SolidColorBrush ErrLine = B(0x6E, 0x36, 0x31);
+        internal static readonly SolidColorBrush Knob = B(0xF2, 0xF4, 0xF5);
+        internal static readonly FontFamily NumFont = new FontFamily("Segoe UI, Microsoft YaHei UI");
+
+        private static SolidColorBrush B(byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+
+        internal static TextBlock Text(string text, double size, Brush color, bool bold = false)
+        {
+            return new TextBlock {
+                Text = text ?? "", FontSize = size, Foreground = color, FontFamily = Theme.UiFont,
+                FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, TextWrapping = TextWrapping.Wrap
+            };
+        }
+
+        internal static TextBlock H1(string text) { return Text(text, 28, Ink, true); }
+        internal static TextBlock H2(string text) { return Text(text, 21, Ink, true); }
+        internal static TextBlock H3(string text) { return Text(text, 16, Ink, true); }
+        internal static TextBlock Sub(string text) { return Text(text, 14, Ink2); }
+        internal static TextBlock Lbl(string text) { return Text(text, 13, Ink3); }
+
+        internal static TextBlock Tag(string text, Brush color)
+        {
+            var t = Text(text, 13, color);
+            t.FontWeight = FontWeights.Medium;
+            return t;
+        }
+
+        // A card: kind is "", "warn" or "err". Children stack with 12 DIP gaps.
+        internal static Border CardBox(StackPanel body, string kind = "", double padding = 20)
+        {
+            return new Border {
+                Background = kind == "warn" ? WarnBg : kind == "err" ? ErrBg : Card,
+                BorderBrush = kind == "warn" ? WarnLine : kind == "err" ? ErrLine : Line,
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(padding), Child = body
+            };
+        }
+
+        internal static StackPanel Stack(double gap, params UIElement[] children)
+        {
+            var panel = new GapStack { Gap = gap };
+            foreach (var child in children) if (child != null) panel.Children.Add(child);
+            return panel;
+        }
+
+        internal static WrapPanel Row(params UIElement[] children)
+        {
+            var row = new WrapPanel { Orientation = Orientation.Horizontal };
+            foreach (var child in children)
+            {
+                if (child == null) continue;
+                var fe = child as FrameworkElement;
+                if (fe != null) fe.Margin = new Thickness(0, 0, 10, 8);
+                row.Children.Add(child);
+            }
+            return row;
+        }
+
+        // A plain text box in the window's colors.
+        internal static void StyleField(Control box)
+        {
+            box.Background = Side;
+            box.Foreground = Ink;
+            box.BorderBrush = Line2;
+            box.BorderThickness = new Thickness(1);
+            box.Padding = new Thickness(10, 8, 10, 8);
+            box.FontFamily = Theme.UiFont;
+            box.FontSize = 14;
+            box.VerticalContentAlignment = VerticalAlignment.Center;
+            var text = box as TextBox;
+            if (text != null) { text.CaretBrush = Acc; text.SelectionBrush = Acc; }
+        }
+    }
+
+    // A vertical stack with a fixed gap between visible children.
+    internal sealed class GapStack : StackPanel
+    {
+        internal double Gap { get; set; }
+
+        protected override Size MeasureOverride(Size constraint)
+        {
+            bool first = true;
+            foreach (UIElement child in Children)
+            {
+                var fe = child as FrameworkElement;
+                if (fe == null || child.Visibility == Visibility.Collapsed) continue;
+                if (fe.Tag as string != "keep-margin")
+                    fe.Margin = new Thickness(fe.Margin.Left, first ? 0 : Gap, fe.Margin.Right, 0);
+                first = false;
+            }
+            return base.MeasureOverride(constraint);
+        }
+    }
 }
+

@@ -27,8 +27,10 @@ class LauncherUpdateTests(unittest.TestCase):
         self.downloads = 0
         opener = Mock()
         opener.open.side_effect = self.response
+        # Keep the mirror manifest out of these tests: they cover the GitHub release path.
         for replacement in (patch.object(update, "CACHE", self.cache),
-                            patch.object(update, "build_opener", return_value=opener)):
+                            patch.object(update, "build_opener", return_value=opener),
+                            patch.object(update, "fetch_verified_manifest", return_value=None)):
             replacement.start()
             self.addCleanup(replacement.stop)
 

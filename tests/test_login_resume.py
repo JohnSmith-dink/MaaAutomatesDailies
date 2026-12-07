@@ -110,7 +110,7 @@ class LoginResumeTests(unittest.TestCase):
         checkpoint = self.folder.parent / "tasks.json"
         checkpoint.write_text('{"completed":["StartUp"]}', encoding="utf-8")
 
-        def worker(script, args, attempt=None):
+        def worker(script, args, attempt=None, *, note=None):
             if script == "maa_update.py":
                 self.assertEqual(args, ["--install", self.maa])
                 return

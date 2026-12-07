@@ -16,7 +16,7 @@ CST = timezone(timedelta(hours=8))
 STAGES = {"Config": "读取配置", "Maa": "更新 MAA", "Emulator": "启动或连接 MuMu",
           "Game": "更新或打开游戏", "StartUp": "唤醒游戏", "Tasks": "执行日常",
           "Recruit": "公招", "Infrast": "基建", "Fight": "作战", "Mall": "信用商店",
-          "Award": "领奖", "Visit": "好友访问", "Resources": "核对游戏资源",
+          "Award": "领奖", "Roguelike": "集成战略", "Reclamation": "生息演算", "Visit": "好友访问", "Resources": "核对游戏资源",
           "Shutdown": "关闭模拟器", "Home": "等待游戏首页", "Device": "模拟器连接恢复",
           "Resolution": "调整模拟器分辨率"}
 
@@ -252,7 +252,8 @@ def fight_results(state, instance, day):
                 last = ""
         results.append({
             "id": folder.name,
-            "kind": "award" if "Award" in profile else "fight",
+            "kind": ("award" if "Award" in profile else "rogue" if "Roguelike" in profile
+                     else "reclaim" if "Reclamation" in profile else "fight"),
             "stage": str(result.get("stage") or fight.get("stage") or ""),
             "times": result.get("times", fight.get("times")),
             "finished_at": str(result.get("finished_at") or ""),

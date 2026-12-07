@@ -109,7 +109,8 @@ namespace MaaAutomatesDailies
             head.Children.Add(stopBtn);
             head.Children.Add(Ui.Stack(2, Ui.Lbl("正在运行"), runTitleText));
             var log = new UiButton("运行日志", ButtonKind.Normal, true, false, () => { logOpen = !logOpen; Render(); });
-            runCard = Ui.CardBox(Ui.Stack(12, head, steps, runDetailText, runBar, runSubText, log));
+            var watch = new UiButton("打开模拟器窗口", ButtonKind.Normal, true, false, () => OpenEmulatorClick());
+            runCard = Ui.CardBox(Ui.Stack(12, head, steps, runDetailText, runBar, runSubText, Ui.Row(log, watch)));
 
             loginDoneBtn = new UiButton("我已经到首页了", ButtonKind.Primary, false, false, () => TriggerLoginProbe("probe"));
             loginCancelBtn = new UiButton("取消等待", ButtonKind.Normal, false, false, () => TriggerLoginProbe("cancel"));
@@ -181,8 +182,10 @@ namespace MaaAutomatesDailies
                 () => RunTask("刷 1-7", () => RunOneOff("--fight", "1-7"))) { IsEnabled = can };
             var q2 = new ActionCard("只领奖励", daily.award_mail ? "任务奖励和邮件" : "任务奖励", "一两分钟，模拟器不关",
                 () => RunTask("领取奖励", () => RunOneOff("--award"))) { IsEnabled = can };
-            var q3 = new ActionCard("模拟器", "打开模拟器窗口", "看看游戏现在在做什么", () => OpenEmulatorClick()) {
-                IsEnabled = File.Exists(ConfigPath) && !EmulatorMissing() };
+            var q3 = rogue.used
+                ? new ActionCard("上次的集成战略", RogueThemeName(rogue.theme), ModeName(RogueModes, rogue.mode) + " · " + rogue.runs + " 局，一键开始",
+                    StartRogue) { IsEnabled = can }
+                : new ActionCard("集成战略", "选个主题开打", "刷等级、源石锭或凹开局", () => Go("rogue"));
             q1.Margin = new Thickness(0, 0, 5, 0);
             q2.Margin = new Thickness(5, 0, 5, 0);
             q3.Margin = new Thickness(5, 0, 0, 0);

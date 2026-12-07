@@ -513,6 +513,14 @@ def run(check, attempt=None, *, profile_digest=None):
 FIGHT_STAGE_PATTERN = STAGE_PATTERN
 MAX_FIGHT_TIMES = 999
 MAX_SANITY_ITEMS = 99
+# 集成战略 and 生息演算 (MAA task protocol). Themes in the order the game released them.
+ROGUE_THEMES = {"Phantom": "傀影与猩红孤钻", "Mizuki": "水月与深蓝之树", "Sami": "探索者的银凇止境",
+                "Sarkaz": "萨卡兹的无终奇语", "JieGarden": "岁的界园志异", "BlackFlow": "黑流树海"}
+ROGUE_MODES = {0: "刷等级", 1: "刷源石锭", 4: "凹开局"}
+MAX_ROGUE_RUNS = 99
+ROGUE_TIMEOUT_MINUTES = 720
+RECLAIM_MODES = {0: "进出关卡刷点数", 1: "做道具刷点数"}
+RECLAIM_MINUTES = (60, 120, 240)
 
 
 class SanityItemsNotConfirmed(ValueError):
@@ -548,6 +556,30 @@ def fight_profile(stage, times=None, *, medicine=0, stone=0, use_expiring_medici
         fight["series"] = 1
         fight["times"] = times
     return {"StartUp": {}, "Fight": fight}
+
+
+def rogue_profile(theme, mode, runs):
+    """StartUp + Roguelike with MAA's default squad, roles and core operator."""
+    if theme not in ROGUE_THEMES:
+        raise ValueError(f"无法识别的集成战略主题：{theme}")
+    if mode not in ROGUE_MODES:
+        raise ValueError(f"无法识别的集成战略玩法：{mode}")
+    if not (isinstance(runs, int) and 1 <= runs <= MAX_ROGUE_RUNS):
+        raise ValueError(f"局数需在 1 到 {MAX_ROGUE_RUNS} 之间")
+    rogue = {"theme": theme, "mode": mode, "starts_count": runs, "investment_enabled": True}
+    if mode == 1:
+        rogue["stop_when_investment_full"] = True  # Ingots beyond the cap are wasted.
+    return {"StartUp": {}, "Roguelike": rogue}
+
+
+def reclaim_profile(mode):
+    """StartUp + Reclamation on 沙洲遗闻, the theme MAA still farms points on."""
+    if mode not in RECLAIM_MODES:
+        raise ValueError(f"无法识别的生息演算玩法：{mode}")
+    reclaim = {"theme": "Tales", "mode": mode}
+    if mode == 1:
+        reclaim["tools_to_craft"] = ["荧光棒"]
+    return {"StartUp": {}, "Reclamation": reclaim}
 
 
 def fight_note(folder, text):
@@ -601,7 +633,38 @@ def run_award(attempt=None):
     return {"award": True}
 
 
-def run_oneoff(profile, start_note, progress_label, attempt):
+def run_rogue(theme, mode, runs, attempt=None):
+    """Play 集成战略 for a number of runs. The emulator stays on afterwards."""
+    if attempt is None:
+        attempt = DailyAttempt(game_day())
+    profile = rogue_profile(theme, mode, runs)
+    attempt.settings = attempt.settings or load_config()
+    label = f"集成战略 {ROGUE_THEMES[theme]} · {ROGUE_MODES[mode]} · {runs} 局"
+    run_oneoff(profile, "开始" + label, "正在打" + label, attempt, timeout_minutes=ROGUE_TIMEOUT_MINUTES)
+    write_json(attempt.fight_folder / "result.json", {"rogue": theme, "mode": mode, "runs": runs,
+                                                       "finished_at": datetime.now(CST).isoformat()})
+    fight_note(attempt.fight_folder, label + " 打完了")
+    return {"rogue": theme, "mode": mode, "runs": runs}
+
+
+def run_reclaim(mode, minutes, attempt=None):
+    """Farm 生息演算 points for a while, then stop. The emulator stays on afterwards."""
+    if attempt is None:
+        attempt = DailyAttempt(game_day())
+    profile = reclaim_profile(mode)
+    if minutes not in RECLAIM_MINUTES:
+        raise ValueError("时长只能选 1、2 或 4 小时")
+    attempt.settings = attempt.settings or load_config()
+    label = f"生息演算 · {RECLAIM_MODES[mode]} · {minutes // 60} 小时"
+    run_oneoff(profile, "开始" + label, "正在刷" + label, attempt,
+               timeout_minutes=minutes + 30, time_limit_minutes=minutes)
+    write_json(attempt.fight_folder / "result.json", {"reclaim": mode, "minutes": minutes,
+                                                       "finished_at": datetime.now(CST).isoformat()})
+    fight_note(attempt.fight_folder, label + " 刷完了")
+    return {"reclaim": mode, "minutes": minutes}
+
+
+def run_oneoff(profile, start_note, progress_label, attempt, *, timeout_minutes=None, time_limit_minutes=None):
     """Run a StartUp + one task profile on the configured emulator; returns MAA's checkpoint."""
     settings = attempt.settings
     attempt.instance = settings.instance
@@ -620,6 +683,10 @@ def run_oneoff(profile, start_note, progress_label, attempt):
     args = ["--maa-dir", settings.maa_dir, "--adb", adb, "--serial", serial,
             "--client-type", "Official", "--checkpoint", checkpoint, "--parent-pid", str(os.getpid()),
             "--game-day", attempt.day, "--tasks", tasks_file, "--fight-plan", "custom"]
+    if timeout_minutes:
+        args += ["--timeout-minutes", str(timeout_minutes)]
+    if time_limit_minutes:
+        args += ["--time-limit-minutes", str(time_limit_minutes)]
     attempt.stage = "Tasks"
     emit_progress("daily", progress_label, state_dir=STATE, persist=True)
     run_module("maa_run.py", args, attempt, note=note)
@@ -942,6 +1009,10 @@ def main_fight(args):
             try:
                 if args.award:
                     run_award(attempt)
+                elif args.rogue:
+                    run_rogue(args.rogue, args.mode, args.runs, attempt)
+                elif args.reclaim is not None:
+                    run_reclaim(args.reclaim, args.minutes, attempt)
                 else:
                     run_fight(args.fight, args.times, medicine=args.medicine, stone=args.stone,
                               allow_sanity_items=args.confirm_sanity_items, attempt=attempt)
@@ -981,6 +1052,13 @@ def main(*, installed=False):
     mode.add_argument("--wait-login", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument("--fight", metavar="STAGE", help="Fight one stage outside the daily queue (LAST: the last stage fought).")
     mode.add_argument("--award", action="store_true", help="Collect rewards outside the daily queue.")
+    mode.add_argument("--rogue", metavar="THEME", choices=list(ROGUE_THEMES),
+                      help="Play 集成战略 on this theme (with --mode and --runs).")
+    mode.add_argument("--reclaim", metavar="MODE", type=int, choices=list(RECLAIM_MODES),
+                      help="Farm 生息演算 points: 0 enter/leave stages, 1 craft items (with --minutes).")
+    parser.add_argument("--mode", type=int, default=0, help="With --rogue: 0 level, 1 ingots, 4 starts.")
+    parser.add_argument("--runs", type=int, default=5, help="With --rogue: number of runs.")
+    parser.add_argument("--minutes", type=int, default=60, help="With --reclaim: 60, 120 or 240.")
     mode.add_argument("--setup-game", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument("--setup-login", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--apk", type=Path, help=argparse.SUPPRESS)
@@ -993,7 +1071,7 @@ def main(*, installed=False):
     args = parser.parse_args()
     if args.fight is None and (args.times is not None or args.medicine or args.stone or args.confirm_sanity_items):
         parser.error("--times, --medicine, --stone and --confirm-sanity-items need --fight")
-    if args.fight is not None or args.award:
+    if args.fight is not None or args.award or args.rogue or args.reclaim is not None:
         return main_fight(args)
     if args.setup_game or args.setup_login:
         return main_setup(args)

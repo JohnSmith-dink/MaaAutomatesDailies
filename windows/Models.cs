@@ -15,7 +15,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.19.0.0")]
+[assembly: AssemblyVersion("0.20.0.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -209,6 +209,31 @@ namespace MaaAutomatesDailies
         public string fight_plan { get; set; }
         public bool use_expiring_medicine { get; set; }
         public DailyOptions daily { get; set; }
+        public RogueOptions rogue { get; set; }
+        public ReclaimOptions reclaim { get; set; }
+    }
+
+    // The last 集成战略 / 生息演算 choices, so the home card can start the same run again.
+    internal sealed class RogueOptions
+    {
+        public string theme { get; set; }
+        public int mode { get; set; }
+        public int runs { get; set; }
+        public bool used { get; set; }
+
+        public RogueOptions()
+        {
+            theme = "JieGarden";
+            runs = 5;
+        }
+    }
+
+    internal sealed class ReclaimOptions
+    {
+        public int mode { get; set; }
+        public int minutes { get; set; }
+
+        public ReclaimOptions() { minutes = 60; }
     }
 
     // The 日常 page's choices, saved as "daily" in config.local.json (read by maa_config.apply_daily_options).

@@ -144,7 +144,7 @@ class FightPlanLogicTests(unittest.TestCase):
 
 class FakeMaaCoreFallbackAndCheckpointTests(unittest.TestCase):
     def _run_with_fake_asst(self, script_behavior, *, fight_plan="last", use_expiring=False,
-                            day="2026-12-01", initial_checkpoint=None):
+                            day="2026-12-01", initial_checkpoint=None, tasks=None, **extra_args):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             maa_dir = root / "maa"
@@ -153,7 +153,7 @@ class FakeMaaCoreFallbackAndCheckpointTests(unittest.TestCase):
             adb = root / "adb.exe"
             adb.write_bytes(b"")
             tasks_path = root / "daily_tasks.json"
-            tasks_path.write_text(json.dumps(FACTORY_TASKS), encoding="utf-8")
+            tasks_path.write_text(json.dumps(tasks or FACTORY_TASKS), encoding="utf-8")
             checkpoint = root / "tasks.json"
             if initial_checkpoint is not None:
                 checkpoint.write_text(json.dumps(initial_checkpoint), encoding="utf-8")
@@ -227,6 +227,7 @@ class FakeMaaCoreFallbackAndCheckpointTests(unittest.TestCase):
                 core_log_dir=core_log,
                 check=False,
             )
+            vars(args).update(extra_args)
             emitted = []
             try:
                 with patch.dict(sys.modules, {"asst": fake_asst_pkg, "asst.asst": fake_asst_pkg.asst, "asst.utils": fake_asst_pkg.utils}), \

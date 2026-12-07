@@ -159,7 +159,11 @@ namespace MaaAutomatesDailies
             return latestStatus != null && latestStatus.needs_attention ? latestStatus.failure_stage : null;
         }
 
-        private bool CanStart { get { return !busy && !BackgroundRunning && !waitingForLogin && File.Exists(ConfigPath); } }
+        // The README screenshot is drawn on the build machine, which has no config: it sets sampleConfigured.
+        private bool sampleConfigured;
+        private bool Configured { get { return sampleConfigured || File.Exists(ConfigPath); } }
+
+        private bool CanStart { get { return !busy && !BackgroundRunning && !waitingForLogin && Configured; } }
 
         private UIElement HomePage()
         {

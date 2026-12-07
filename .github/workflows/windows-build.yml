@@ -19,6 +19,24 @@ jobs:
         shell: powershell
         run: .\windows\build-release.ps1
 
+      - name: Render the README screenshot
+        shell: powershell
+        run: |
+          $zip = Get-ChildItem dist -Filter 'MaaAutomatesDailies-v*-windows-x64.zip' | Select-Object -First 1
+          $dir = Join-Path $env:RUNNER_TEMP 'readme-shot'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $dir -Force
+          $exe = Get-ChildItem $dir -Recurse -Filter 'MaaAutomatesDailies.exe' | Select-Object -First 1
+          $out = Join-Path $PWD 'dist\screenshot-home.png'
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--export-readme-shot', "`"$out`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $out)) { throw "README screenshot failed ($($p.ExitCode))" }
+
+      - name: Upload the README screenshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: readme-screenshot-${{ github.run_attempt }}
+          path: dist/screenshot-home.png
+          if-no-files-found: error
+
       - name: Upload the unsigned installer
         id: unsigned
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

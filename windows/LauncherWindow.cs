@@ -1458,6 +1458,9 @@ namespace MaaAutomatesDailies
         internal static int ExportReadmeScreenshot(string outputPath)
         {
             var win = SampleWindow();
+            win.sampleConfigured = true;  // Look like a set-up install, not the build machine.
+            win.chosenInstance = 0;
+            win.rogue.used = true;
             win.latestStatus.today_done = true;
             win.latestStatus.today_finished_at = "12:42";
             win.latestStatus.days[6] = new DayEntry { day = "2026-12-07", status = "done", finished_at = "12:42", label = "已完成" };

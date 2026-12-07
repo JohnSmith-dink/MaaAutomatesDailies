@@ -167,7 +167,7 @@ namespace MaaAutomatesDailies
             foreach (var kv in navItems) kv.Value.Current = kv.Key == (currentPage == "advanced" ? "prefs" : currentPage);
             Device device = devicesBox.SelectedItem as Device;
             int? index = CurrentIndex() ?? chosenInstance;
-            bool configured = File.Exists(ConfigPath);
+            bool configured = Configured;
             bool emulatorMissing = EmulatorMissing();
             emuNameText.Text = !configured || !index.HasValue ? "还没选" : device != null && !String.IsNullOrWhiteSpace(device.name)
                 ? device.name : "MuMu · 实例 " + index.Value.ToString(CultureInfo.InvariantCulture);
@@ -189,7 +189,7 @@ namespace MaaAutomatesDailies
 
         private bool EmulatorMissing()
         {
-            if (!File.Exists(ConfigPath)) return false;
+            if (sampleConfigured || !File.Exists(ConfigPath)) return false;
             string dir = (mumuBox.Text ?? "").Trim().Trim('"');
             return dir.Length == 0 || !Directory.Exists(Environment.ExpandEnvironmentVariables(dir));
         }

@@ -1414,6 +1414,16 @@ namespace MaaAutomatesDailies
             using (var stream = File.Create(fullOut)) encoder.Save(stream);
         }
 
+        private static bool HasText(DependencyObject node, string text)
+        {
+            var block = node as TextBlock;
+            if (block != null && block.Text == text) return true;
+            int count = VisualTreeHelper.GetChildrenCount(node);
+            for (int i = 0; i < count; i++)
+                if (HasText(VisualTreeHelper.GetChild(node, i), text)) return true;
+            return false;
+        }
+
         internal static int RunOffscreenSmokeTest()
         {
             var win = SampleWindow();
@@ -1423,6 +1433,9 @@ namespace MaaAutomatesDailies
                 RenderOffscreen(win, page, 1040, 720);
             }
             win.currentPage = "daily";
+            RenderOffscreen(win, "daily-run", 1040, 720);
+            if (!HasText((DependencyObject)win.Content, "立即清日常"))
+                throw new InvalidOperationException("The 日常 page has no 立即清日常 button.");
             foreach (string task in new[] { "infrast", "recruit", "fight", "mall", "award" })
             {
                 win.openTask = task;

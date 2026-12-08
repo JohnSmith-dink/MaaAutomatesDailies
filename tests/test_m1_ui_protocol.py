@@ -167,6 +167,12 @@ class DiagnosticsExportTests(unittest.TestCase):
                 f"Yesterday path /Users/{secret_user}/Downloads\n", encoding="utf-8"
             )
             (state / "logs/2026-12-01.log").write_text("too old log\n", encoding="utf-8")
+            (state / "core/debug").mkdir(parents=True)
+            (state / "core/debug/asst.log").write_text(
+                "old line that falls outside the tail\n" + "x" * 100 + "\n"
+                + f"[Roguelike] screen C:\\Users\\{secret_user}\\MAA BlackFlow@Roguelike@Begin\n",
+                encoding="utf-8",
+            )
             (state / "logs/launcher.log").write_text(
                 f"2026-12-05 13:59:00  退出码 1。C:\\Users\\{secret_user}\\MAA\\MAA.exe failed\n", encoding="utf-8"
             )
@@ -187,6 +193,9 @@ class DiagnosticsExportTests(unittest.TestCase):
             (app / "daily_tasks.json").write_text('{"StartUp":{}}', encoding="utf-8")
 
             now = datetime(2026, 12, 5, 14, 0, tzinfo=CST)
+            tail = patch.object(diagnostics, "CORE_LOG_TAIL_BYTES", 120)
+            tail.start()
+            self.addCleanup(tail.stop)
             archive = diagnostics.export_diagnostics(
                 output_dir=desktop, state_dir=state, app_dir=app,
                 launcher_version="0.14.1", now=now, username=secret_user, home=Path(f"C:/Users/{secret_user}")
@@ -210,6 +219,11 @@ class DiagnosticsExportTests(unittest.TestCase):
                 self.assertIn("<user>", zf.read("logs/2026-12-05.log").decode("utf-8"))
                 self.assertIn("<user>", zf.read("config/config.local.json").decode("utf-8"))
                 self.assertIn("logs/launcher.log", names)
+                core_log = zf.read("core/asst.log").decode("utf-8")
+                self.assertIn("BlackFlow@Roguelike@Begin", core_log)
+                self.assertIn("<user>", core_log)
+                self.assertNotIn("old line", core_log)
+                self.assertNotIn("core/asst.bak.log", names)
                 self.assertIn("<user>", zf.read("logs/launcher.log").decode("utf-8"))
 
 

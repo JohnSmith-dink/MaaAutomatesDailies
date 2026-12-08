@@ -15,7 +15,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.21.3.0")]
+[assembly: AssemblyVersion("0.21.4.0")]
 
 namespace MaaAutomatesDailies
 {

@@ -22,6 +22,13 @@ ALIASES = {
     "技巧概要": "CA-5",
     "碳本": "SK-5",
     "碳素": "SK-5",
+    "经验本": "LS-6",
+    "狗粮本": "LS-6",
+    "龙门币本": "CE-6",
+    "红票本": "AP-5",
+    "技能本": "CA-5",
+    "技能书本": "CA-5",
+    "碳素本": "SK-5",
 }
 
 # Highest open stage of each daily resource series.

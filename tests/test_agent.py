@@ -296,5 +296,99 @@ class PlayIntentTests(unittest.TestCase):
             self.assertEqual(cli.saved_choices(path)["rogue"]["theme"], "Sami")
 
 
+class FollowUpTests(unittest.TestCase):
+    LAST = {"rogue": {"theme": "Sami", "mode": 1, "runs": 20}, "reclaim": {"mode": 1, "minutes": 240}}
+
+    def setUp(self):
+        self.chat = Session(status=idle_status(), last=lambda: self.LAST)
+
+    def say(self, text):
+        out = self.chat.handle({"type": "user", "text": text})
+        runs = [m for m in out if m["type"] == "run"]
+        return runs[0]["args"] if runs else out[0]
+
+    def test_again_repeats_the_last_task(self):
+        self.assertEqual(self.say("刷1-7打3次"), ["run_daily.py", "--fight", "1-7", "--times", "3"])
+        for text in ("再来一次", "再刷一次", "再来"):
+            with self.subTest(text=text):
+                self.assertEqual(self.say(text), ["run_daily.py", "--fight", "1-7", "--times", "3"])
+
+    def test_again_with_nothing_started(self):
+        self.assertIn("还没开始过任务", self.say("再来一次")["text"])
+        self.assertIn("说全一点", self.say("再刷5次")["text"])
+
+    def test_more_changes_only_the_count(self):
+        self.say("刷CE-6用完理智")
+        self.assertEqual(self.say("再刷5次"), ["run_daily.py", "--fight", "CE-6", "--times", "5"])
+        self.say("打5局萨卡兹刷源石锭")
+        self.assertEqual(self.say("再打三局"), ["run_daily.py", "--rogue", "Sarkaz", "--mode", "1", "--runs", "3"])
+        self.say("刷2小时生息演算")
+        self.assertEqual(self.say("再刷4小时"), ["run_daily.py", "--reclaim", "1", "--minutes", "240"])
+
+    def test_change_stage_or_theme(self):
+        self.say("刷1-7打3次")
+        self.assertEqual(self.say("换成CE-6"), ["run_daily.py", "--fight", "CE-6", "--times", "3"])
+        self.assertEqual(self.say("改成狗粮吧"), ["run_daily.py", "--fight", "LS-6", "--times", "3"])
+        self.say("打5局萨卡兹刷源石锭")
+        self.assertEqual(self.say("换成水月"), ["run_daily.py", "--rogue", "Mizuki", "--mode", "1", "--runs", "5"])
+        fresh = Session(status=idle_status())
+        self.assertEqual(fresh.handle({"type": "user", "text": "换成CE-6"})[0]["args"], ["run_daily.py", "--fight", "CE-6"])
+
+    def test_missing_stage_uses_the_last_or_asks(self):
+        self.assertIn("刷哪一关", self.say("清理智")["text"])
+        self.assertIn("刷哪一关", self.say("刷10次")["text"])
+        self.say("刷1-7打3次")
+        self.assertEqual(self.say("用完理智"), ["run_daily.py", "--fight", "1-7"])
+        self.assertEqual(self.say("刷10次"), ["run_daily.py", "--fight", "1-7", "--times", "10"])
+
+    def test_follow_ups_never_reuse_sanity_items(self):
+        request = self.say("吃2瓶药刷1-7")
+        self.assertEqual(request["type"], "confirm_request")
+        self.chat.handle({"type": "confirm", "id": request["id"], "accept": True})
+        self.assertEqual(self.say("再来一次"), ["run_daily.py", "--fight", "1-7"])
+
+    def test_typed_confirmation(self):
+        self.assertEqual(self.say("碎1颗石头刷CE-6")["type"], "confirm_request")
+        self.assertEqual(self.say("好的")[-1], "--confirm-sanity-items")
+        self.assertEqual(self.say("吃1瓶药刷1-7")["type"], "confirm_request")
+        self.assertEqual(self.say("算了"), {"type": "reply", "text": "好的，不用了。"})
+        # Without an open question “好” is not an order.
+        self.assertIn("还没听懂", self.say("好")["text"])
+
+
+class PhrasingTests(unittest.TestCase):
+    def tool(self, text):
+        found = intents.parse(text)
+        return found.tool if isinstance(found, intents.Intent) else found
+
+    def test_more_ways_to_say_it(self):
+        for text, tool in (("做日常", "run_daily"), ("跑一下日常", "run_daily"), ("一键清", "run_daily"),
+                           ("每日任务帮我做了", "run_daily"), ("停一下", "stop"), ("先停", "stop"),
+                           ("中止", "stop"), ("跑完了吗", "get_status"), ("在跑吗", "get_status"),
+                           ("今天干了啥", "get_status")):
+            with self.subTest(text=text):
+                self.assertEqual(self.tool(text), tool)
+
+    def test_full_theme_names(self):
+        for text, theme in (("打探索者的银凇止境", "Sami"), ("萨卡兹的无终奇语刷等级", "Sarkaz"),
+                            ("傀影与猩红孤钻", "Phantom"), ("水月与深蓝之树", "Mizuki"),
+                            ("萨卡兹肉鸽", "Sarkaz"), ("黑流树海", "BlackFlow")):
+            with self.subTest(text=text):
+                self.assertEqual(intents.parse(text).args["theme"], theme)
+
+    def test_stage_nicknames(self):
+        for text, stage in (("刷经验本", "LS-6"), ("打龙门币本", "CE-6"), ("钱本用完理智", "CE-6"),
+                            ("刷红票本", "AP-5"), ("技能本打5次", "CA-5"), ("碳本", "SK-5")):
+            with self.subTest(text=text):
+                self.assertEqual(intents.parse(text).args["stage"], stage)
+
+    def test_clear_answers_for_what_it_cannot_do(self):
+        self.assertIn("都在清日常里", intents.parse("帮我收一下基建").text)
+        self.assertIn("都在清日常里", intents.parse("公招").text)
+        self.assertIn("不会做", intents.parse("帮我抽卡").text)
+        self.assertEqual(self.tool("清日常顺便公招"), "run_daily")
+        self.assertIsNone(intents.parse("今天天气怎么样"))
+
+
 if __name__ == "__main__":
     unittest.main()

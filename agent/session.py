@@ -1,10 +1,15 @@
 """One chat conversation: rules first, then (from M2 on) the language model."""
 
+import re
+
 from agent import guard, intents
 from agent.tools import ToolError, build_action
 
 
-FALLBACK = "这句我还没听懂。" + "\n" + intents.HELP
+FALLBACK = "这句我还没听懂。可以这样说：“帮我清日常”“刷1-7用完理智”“打5局萨卡兹”。说“帮助”看我会做的全部事情。"
+# Typed answers while a 确定 / 不用了 question is open.
+YES = re.compile(r"^(?:好|好的|好啊|行|可以|确定|确认|嗯|对|是|没问题|ok|yes|y)[!！。.~啊吧的呀]*$", re.I)
+NO = re.compile(r"^(?:算了|不用了?|不要了?|取消|不了|别了|no|n)[!！。.~啊吧的呀]*$", re.I)
 
 
 class Session:
@@ -18,13 +23,15 @@ class Session:
               {"type": "stop"}                                 the window stops its job
     """
 
-    def __init__(self, status=None, llm=None, last=None):
+    def __init__(self, status=None, llm=None, last=None, on_wait=None):
         # status() returns (info, text); llm(text, session) returns (tool, args) or a reply str;
         # last() returns the launcher's saved 集成战略 / 生息演算 choices.
         self.status = status
         self.llm = llm
         self.last = last
         self.pending = None
+        self.recent = None  # The Intent last started here, for follow-ups such as “再来一次”.
+        self.on_wait = on_wait  # Called with a message before the (slow) model is asked.
 
     def handle(self, message):
         kind = message.get("type") if isinstance(message, dict) else None
@@ -35,14 +42,22 @@ class Session:
         return [reply("收到了无法识别的消息。")]
 
     def on_user(self, text):
-        # Any new request cancels an unanswered confirmation.
+        if self.pending is not None:
+            answer = text.strip()
+            if YES.match(answer):
+                return self.on_confirm(self.pending.id, True)
+            if NO.match(answer):
+                return self.on_confirm(self.pending.id, False)
+        # Any other new request cancels an unanswered confirmation.
         self.pending = None
-        found = intents.parse(text)
+        found = intents.parse(text, self.recent)
         if isinstance(found, intents.Reply):
             return [reply(found.text)]
         if found is None:
             if self.llm is None:
                 return [reply(FALLBACK)]
+            if self.on_wait is not None:
+                self.on_wait(reply("让我想一下…"))
             answer = self.llm(text, self)
             if isinstance(answer, str):
                 return [reply(answer)]
@@ -76,7 +91,7 @@ class Session:
             args = action.args
             text = guard.confirmation_text(args["stage"], args["times"], args["medicine"], args["stone"])
             return [{"type": "confirm_request", "id": self.pending.id, "text": text}]
-        return start(action)
+        return self.start(action)
 
     def on_confirm(self, confirmation_id, accept):
         pending, self.pending = self.pending, None
@@ -85,7 +100,15 @@ class Session:
         if not accept:
             return [reply("好的，不用了。")]
         pending.action.confirmed = True
-        return start(pending.action)
+        return self.start(pending.action)
+
+    def start(self, action):
+        # Follow-ups reuse the stage and count, never the 理智药 / 源石 amounts.
+        args = dict(action.args)
+        if action.tool == "fight":
+            args = {k: v for k, v in args.items() if k in ("stage", "times") and v is not None}
+        self.recent = intents.Intent(action.tool, args)
+        return start(action)
 
 
 def reply(text):

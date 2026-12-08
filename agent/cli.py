@@ -16,6 +16,7 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from agent import llm as llm_module  # noqa: E402
 from agent import status as status_module  # noqa: E402
 from agent.session import Session  # noqa: E402
 
@@ -36,7 +37,13 @@ def saved_choices(config_path=None):
     return data if isinstance(data, dict) else {}
 
 
+def write_line(sink, message):
+    sink.write(json.dumps(message, ensure_ascii=False, separators=(",", ":")) + "\n")
+    sink.flush()
+
+
 def json_lines(session, source=sys.stdin, sink=sys.stdout):
+    session.on_wait = lambda message: write_line(sink, message)
     for line in source:
         line = line.strip()
         if not line:
@@ -46,8 +53,7 @@ def json_lines(session, source=sys.stdin, sink=sys.stdout):
         except ValueError:
             message = None
         for out in session.handle(message):
-            sink.write(json.dumps(out, ensure_ascii=False, separators=(",", ":")) + "\n")
-        sink.flush()
+            write_line(sink, out)
 
 
 def repl(session, source=sys.stdin, sink=sys.stdout):
@@ -80,11 +86,13 @@ def repl(session, source=sys.stdin, sink=sys.stdout):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repl", action="store_true", help="interactive trial in a terminal")
+    parser.add_argument("--offline", action="store_true", help="rules only, never ask the model")
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stdin.reconfigure(encoding="utf-8")
-    session = Session(status=default_status, last=saved_choices)
+    session = Session(status=default_status, last=saved_choices,
+                      llm=None if args.offline else llm_module.make_llm())
     (repl if args.repl else json_lines)(session)
     return 0
 

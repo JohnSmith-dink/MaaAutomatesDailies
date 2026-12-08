@@ -32,10 +32,12 @@ CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 
              "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 NUMBER = r"(\d{1,3}|[零〇一二两三四五六七八九十百]{1,4})"
 
-STOP = re.compile(r"^(停|停止|停下|停下来|暂停|别刷了|不刷了|不要刷了|取消|stop)[!！。.~]*$|停止|别刷了|不刷了", re.I)
-STATUS = re.compile(r"状态|做完了[吗没]|清完了[吗没]|完成了[吗没]|做了[吗没]|进度|怎么样了|还剩多少理智|剩多少理智|理智还剩|多少理智")
+STOP = re.compile(r"^(停|停止|停下|停下来|暂停|别刷了|不刷了|不要刷了|取消|stop)[!！。.~]*$"
+                  r"|停止|停一下|先停|中止|终止|别刷了|不刷了|别跑了|不跑了|别打了|不打了", re.I)
+STATUS = re.compile(r"状态|做完了[吗没]|清完了[吗没]|完成了[吗没]|做了[吗没]|进度|怎么样了|还剩多少理智|剩多少理智|理智还剩|多少理智"
+                    r"|跑完了[吗没]|打完了[吗没]|刷完了[吗没]|在跑[吗没]|还在跑|干了[啥什么]|做了[啥什么]|在干[吗嘛啥什么]")
 HELP_RE = re.compile(r"^(帮助|help|\?|？|你能做什么|你会什么|能做什么|怎么用)[?？!！。]*$", re.I)
-DAILY = re.compile(r"日常|每日任务")
+DAILY = re.compile(r"日常|每日|一键清|一键做")
 UNTIL_EMPTY = re.compile(r"用完理智|理智用完|清空理智|理智清空|刷完理智|理智刷完|清理智|刷空|全部理智|所有理智")
 TIMES = re.compile(NUMBER + r"\s*(?:次|把|遍|轮|回)")
 FIGHT_VERB = re.compile(r"刷|打|肝|跑|搓|作战")
@@ -45,15 +47,25 @@ MEDICINE = re.compile(r"(?:吃|用|喝|嗑)\s*" + NUMBER + r"?\s*(?:瓶|个|支)
 STONE = re.compile(r"(?:碎|用|吃|砸)\s*" + NUMBER + r"?\s*(?:颗|个|块)?\s*(?:源)?石")
 AWARD = re.compile(r"领(?:取|一下|下|个)?(?:任务)?奖励|领奖|收(?:一下)?邮件|领(?:一下)?邮件")
 # 集成战略: theme nicknames → MAA theme codes (run_daily.ROGUE_THEMES).
-ROGUE_THEME_WORDS = {"傀影": "Phantom", "水月": "Mizuki", "萨米": "Sami", "萨卡兹": "Sarkaz",
+ROGUE_THEME_WORDS = {"傀影": "Phantom", "猩红孤钻": "Phantom", "水月": "Mizuki", "深蓝之树": "Mizuki",
+                     "萨米": "Sami", "银凇": "Sami", "萨卡兹": "Sarkaz", "无终奇语": "Sarkaz",
                      "界园": "JieGarden", "岁": "JieGarden", "黑流": "BlackFlow"}
-ROGUE = re.compile(r"集成战略|肉鸽|roguelike|傀影|水月|萨米|萨卡兹|界园|黑流|源石锭|凹开局", re.I)
+ROGUE = re.compile(r"集成战略|肉鸽|roguelike|傀影|猩红孤钻|水月|深蓝之树|萨米|银凇|萨卡兹|无终奇语|界园|黑流|源石锭|凹开局", re.I)
 ROGUE_RUNS = re.compile(NUMBER + r"\s*(?:局|把|次|轮)")
 ROGUE_MODE_WORDS = ((re.compile(r"源石锭|投资|刷锭"), 1), (re.compile(r"凹开局|开局"), 4),
                     (re.compile(r"等级|刷级|升级|蚀刻章"), 0))
 RECLAIM = re.compile(r"生息演算|生息|沙洲")
 RECLAIM_HOURS = re.compile(NUMBER + r"\s*(?:个)?\s*(?:小时|钟头)")
 RECLAIM_MODE_WORDS = ((re.compile(r"做道具|制作|荧光棒|造"), 1), (re.compile(r"进出|关卡"), 0))
+
+# Follow-ups on the last thing started in this chat.
+AGAIN = re.compile(r"^(?:再来|再来一?[次遍把局轮]|再[刷打跑搓]一?[次遍把局轮下]|一样的?再来一?[次遍]?|同上|again)[!！。.~吧]*$", re.I)
+MORE = re.compile(r"再\s*(?:刷|打|来|跑|搓)?\s*" + NUMBER + r"\s*(?:次|把|遍|轮|回|局)")
+MORE_HOURS = re.compile(r"再\s*(?:刷|来|跑)?\s*" + NUMBER + r"\s*(?:个)?\s*(?:小时|钟头)")
+CHANGE = re.compile(r"^(?:换成|改成|换到|改到|换|改)\s*(.+?)[吧呢!！。.~]*$")
+# Parts of 清日常 that cannot run on their own, and things the assistant cannot do at all.
+PART_OF_DAILY = re.compile(r"基建|公招|公开招募|信用商店|商店|收菜|线索|无人机|换班")
+UNSUPPORTED = re.compile(r"抽卡|寻访|十连|单抽|氪金|充值|买皮肤")
 
 
 def cn_number(text):
@@ -87,8 +99,11 @@ def _count(pattern, text, negation):
     return cn_number(match.group(1))
 
 
-def parse(text):
-    """Return Intent, Reply, or None when no rule matches (then the model may try)."""
+def parse(text, recent=None):
+    """Return Intent, Reply, or None when no rule matches (then the model may try).
+
+    recent: the Intent last started in this chat, for “再来一次”“再刷5次”“换成CE-6”.
+    """
     text = clean(text).strip()
     if not text:
         return None
@@ -98,6 +113,12 @@ def parse(text):
         return Intent("stop")
     if STATUS.search(text):
         return Intent("get_status")
+    try:
+        follow = _follow_up(text, recent)
+    except StageError as exc:
+        return Reply(str(exc))
+    if follow is not None:
+        return follow
     if RECLAIM.search(text):
         return _reclaim(text)
     if ROGUE.search(text):
@@ -111,7 +132,17 @@ def parse(text):
     if stage is None:
         if DAILY.search(text):
             return Intent("run_daily")
-        return None
+        if UNTIL_EMPTY.search(text) or (FIGHT_VERB.search(text) and TIMES.search(text)):
+            # “清理智”“刷10次” without a stage: the stage fought last in this chat, else ask.
+            if recent is None or recent.tool != "fight":
+                return Reply("刷哪一关？比如“刷1-7用完理智”“CE-6 打3次”。")
+            stage = recent.args["stage"]
+        elif PART_OF_DAILY.search(text):
+            return Reply("基建、公招、信用商店都在清日常里，说“清日常”会一起做；单独做其中一项暂时还不支持。")
+        elif UNSUPPORTED.search(text):
+            return Reply("抽卡、寻访这些我不会做，得你自己来。")
+        else:
+            return None
     if DAILY.search(text):
         return Reply("一次只做一件事：先说“清日常”，完成后再说“刷" + stage + "”。")
     if not (FIGHT_VERB.search(text) or UNTIL_EMPTY.search(text) or TIMES.search(text)
@@ -132,6 +163,48 @@ def parse(text):
     if stone:
         args["stone"] = stone
     return Intent("fight", args)
+
+
+def _has_target(text):
+    """Does the sentence name its own stage, 集成战略 or 生息演算?"""
+    return bool(ROGUE.search(text) or RECLAIM.search(text) or find_stage(text))
+
+
+def _follow_up(text, recent):
+    """“再来一次”, “再刷5次”, “再打3局”, “换成CE-6”, “改成萨米”: reuse what was started last."""
+    if AGAIN.match(text):
+        if recent is None:
+            return Reply("这次聊天里还没开始过任务，直接说要做什么吧，比如“刷1-7用完理智”。")
+        return Intent(recent.tool, dict(recent.args))
+    change = CHANGE.match(text)
+    if change:
+        body = change.group(1)
+        if recent is not None and recent.tool in ("rogue", "reclaim") and not find_stage(body):
+            said = (_rogue if recent.tool == "rogue" else _reclaim)(body).args
+            if said:
+                return Intent(recent.tool, dict(recent.args, **said))
+        stage = find_stage(body)
+        if stage is not None and not FIGHT_VERB.search(body.replace(stage, "")):
+            args = {"stage": stage}
+            if recent is not None and recent.tool == "fight" and recent.args.get("times"):
+                args["times"] = recent.args["times"]
+            return Intent("fight", args)
+        return None
+    if _has_target(text):
+        return None
+    hours = MORE_HOURS.search(text)
+    more = MORE.search(text)
+    if not (hours or more):
+        return None
+    if recent is None:
+        return Reply("再做什么？说全一点吧，比如“刷1-7打5次”“打3局萨卡兹”。")
+    if hours and recent.tool == "reclaim":
+        return Intent("reclaim", dict(recent.args, minutes=cn_number(hours.group(1)) * 60))
+    if more and recent.tool == "fight":
+        return Intent("fight", {"stage": recent.args["stage"], "times": cn_number(more.group(1))})
+    if more and recent.tool == "rogue":
+        return Intent("rogue", dict(recent.args, runs=cn_number(more.group(1))))
+    return Reply("没明白要再做几次什么，说全一点吧，比如“刷1-7打5次”。")
 
 
 def _first_match(pairs, text):

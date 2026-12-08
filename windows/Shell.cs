@@ -22,8 +22,10 @@ namespace MaaAutomatesDailies
 
         private readonly Grid shellGrid = new Grid();
         private readonly Dictionary<string, NavItem> navItems = new Dictionary<string, NavItem>();
+        // Visible, not Auto: the thin bar's space is always kept, so the page does not shift sideways
+        // when it gets taller than the window (e.g. the chat opens). With nothing to scroll no bar shows.
         private readonly ScrollViewer mainScroll = new ScrollViewer {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Visible, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Focusable = false
         };
         private readonly ContentControl pageHost = new ContentControl { Focusable = false };

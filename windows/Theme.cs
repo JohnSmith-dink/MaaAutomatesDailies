@@ -238,6 +238,37 @@ namespace MaaAutomatesDailies
     // The paged window (v0.19): night background, cyan for go/done, amber for wait, coral for errors.
     internal static class Ui
     {
+        // Thin vertical scrollbars for every window: a quiet bar that brightens under the mouse, no
+        // arrows, and no bar at all when there is nothing to scroll. Horizontal bars keep the default.
+        private const string ThinScrollBarXaml =
+            "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+            "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ScrollBar'>" +
+            "<Style.Triggers><Trigger Property='Orientation' Value='Vertical'>" +
+            "<Setter Property='Width' Value='10'/><Setter Property='MinWidth' Value='10'/>" +
+            "<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ScrollBar'>" +
+            "<Grid Background='Transparent'><Track x:Name='PART_Track' IsDirectionReversed='True'>" +
+            "<Track.DecreaseRepeatButton><RepeatButton Command='ScrollBar.PageUpCommand' Opacity='0' Focusable='False'/></Track.DecreaseRepeatButton>" +
+            "<Track.IncreaseRepeatButton><RepeatButton Command='ScrollBar.PageDownCommand' Opacity='0' Focusable='False'/></Track.IncreaseRepeatButton>" +
+            "<Track.Thumb><Thumb x:Name='Thumb'><Thumb.Template><ControlTemplate TargetType='Thumb'>" +
+            "<Border x:Name='Bar' CornerRadius='3' Margin='3,2' Background='{IDLE}'/>" +
+            "<ControlTemplate.Triggers>" +
+            "<Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Bar' Property='Background' Value='{HOVER}'/></Trigger>" +
+            "<Trigger Property='IsDragging' Value='True'><Setter TargetName='Bar' Property='Background' Value='{HOVER}'/></Trigger>" +
+            "</ControlTemplate.Triggers></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>" +
+            "</Track></Grid>" +
+            "<ControlTemplate.Triggers><Trigger Property='IsEnabled' Value='False'>" +
+            "<Setter TargetName='Thumb' Property='Visibility' Value='Hidden'/></Trigger></ControlTemplate.Triggers>" +
+            "</ControlTemplate></Setter.Value></Setter>" +
+            "</Trigger></Style.Triggers></Style>";
+
+        // Call once per Application, before any window opens.
+        internal static void InstallThinScrollBars(Application app)
+        {
+            string xaml = ThinScrollBarXaml.Replace("{IDLE}", Line2.Color.ToString()).Replace("{HOVER}", Ink3.Color.ToString());
+            var style = (Style)System.Windows.Markup.XamlReader.Parse(xaml);
+            app.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = style;
+        }
+
         internal static readonly SolidColorBrush Bg = B(0x15, 0x19, 0x1D);
         internal static readonly SolidColorBrush Side = B(0x11, 0x14, 0x17);
         internal static readonly SolidColorBrush Card = B(0x1E, 0x23, 0x28);

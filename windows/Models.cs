@@ -15,7 +15,7 @@ using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("MaaAutomatesDailies")]
 [assembly: AssemblyProduct("MaaAutomatesDailies")]
-[assembly: AssemblyVersion("0.22.0.0")]
+[assembly: AssemblyVersion("0.22.1.0")]
 
 namespace MaaAutomatesDailies
 {
@@ -77,6 +77,7 @@ namespace MaaAutomatesDailies
                 if (first)
                 {
                     var app = new Application();
+                    Ui.InstallThinScrollBars(app);
                     app.ShutdownMode = ShutdownMode.OnMainWindowClose;
                     app.Run(new LauncherWindow(installation != null));
                 }
@@ -95,6 +96,7 @@ namespace MaaAutomatesDailies
         private static void ShowStartupDialog(string title, string message, bool isAlert)
         {
             var app = new Application();
+            Ui.InstallThinScrollBars(app);
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             var dlg = new TacticalDialog(title, message, isAlert, "我知道了", null);
             dlg.ShowDialog();
@@ -106,6 +108,7 @@ namespace MaaAutomatesDailies
             try
             {
                 var app = new Application();
+                Ui.InstallThinScrollBars(app);
                 app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 int code = LauncherWindow.RunOffscreenSmokeTest();
                 app.Shutdown(code);
@@ -123,6 +126,7 @@ namespace MaaAutomatesDailies
             try
             {
                 var app = new Application();
+                Ui.InstallThinScrollBars(app);
                 app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 int code = LauncherWindow.ExportReadmeScreenshot(outputPath);
                 app.Shutdown(code);

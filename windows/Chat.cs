@@ -96,7 +96,7 @@ namespace MaaAutomatesDailies
                         list.Children.Add(Ui.Row(yes, no));
                     }
                 }
-                var log = new ScrollViewer { MaxHeight = 250, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                var log = new ScrollViewer { MaxHeight = 250, VerticalScrollBarVisibility = ScrollBarVisibility.Visible,
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = list, Focusable = false };
                 log.Loaded += delegate { log.ScrollToBottom(); };
                 panel.Children.Add(Ui.CardBox(Ui.Stack(10, header, log), "", 16));

@@ -74,7 +74,7 @@ namespace MaaAutomatesDailies
                 var close = new UiButton("收起", ButtonKind.Normal, true, false, () => { chatOpen = false; Render(); });
                 DockPanel.SetDock(close, Dock.Right);
                 header.Children.Add(close);
-                var label = Ui.Lbl("助手 · 都在本机处理，不联网");
+                var label = Ui.Lbl("助手 · 常用说法在本机处理，没听懂的会发到 mad.kalts.it 交给模型理解");
                 label.VerticalAlignment = VerticalAlignment.Center;
                 header.Children.Add(label);
 

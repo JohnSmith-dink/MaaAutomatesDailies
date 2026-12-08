@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from agent import cli, intents
+from agent import cli, intents, llm
 from agent.session import Session
 from agent.stages import StageError, find_stage, normalize_stage
 from agent.tools import Action, ToolError, build_action
@@ -388,6 +388,68 @@ class PhrasingTests(unittest.TestCase):
         self.assertIn("不会做", intents.parse("帮我抽卡").text)
         self.assertEqual(self.tool("清日常顺便公招"), "run_daily")
         self.assertIsNone(intents.parse("今天天气怎么样"))
+
+
+class LlmTests(unittest.TestCase):
+    def opener(self, answer=None, error=None):
+        sent = []
+
+        def open_(request, timeout):
+            sent.append((json.loads(request.data.decode("utf-8")), request.full_url, timeout))
+            if error is not None:
+                raise error
+            return io.BytesIO(json.dumps(answer, ensure_ascii=False).encode("utf-8"))
+
+        open_.sent = sent
+        return open_
+
+    def chat(self, opener, waits=None):
+        return Session(status=idle_status(), llm=llm.make_llm(opener=opener),
+                       on_wait=None if waits is None else waits.append)
+
+    def test_model_tool_call_runs_through_the_usual_checks(self):
+        opener = self.opener({"tool": "fight", "args": {"stage": "CE-6", "times": 2}})
+        waits = []
+        out = self.chat(opener, waits).handle({"type": "user", "text": "最近缺钱，帮我弄一点"})
+        self.assertEqual(out[0]["args"], ["run_daily.py", "--fight", "CE-6", "--times", "2"])
+        self.assertEqual(waits, [{"type": "reply", "text": "让我想一下…"}])
+        body, url, _ = opener.sent[0]
+        self.assertEqual((body["text"], body["recent"], url), ("最近缺钱，帮我弄一点", None, llm.ENDPOINT))
+
+    def test_model_spending_still_asks_and_bad_calls_are_refused(self):
+        spend = self.chat(self.opener({"tool": "fight", "args": {"stage": "1-7", "stone": 3}}))
+        self.assertEqual(spend.handle({"type": "user", "text": "随便打点"})[0]["type"], "confirm_request")
+        bad = self.chat(self.opener({"tool": "fight", "args": {"stage": "--confirm-sanity-items"}}))
+        self.assertEqual(bad.handle({"type": "user", "text": "随便打点"})[0]["type"], "reply")
+        shell = self.chat(self.opener({"tool": "shell", "args": {}}))
+        self.assertIn("没有", shell.handle({"type": "user", "text": "随便"})[0]["text"])
+
+    def test_rules_still_answer_first_and_recent_is_sent(self):
+        opener = self.opener({"reply": "好的"})
+        chat = self.chat(opener)
+        chat.handle({"type": "user", "text": "刷1-7打3次"})
+        self.assertEqual(opener.sent, [])
+        self.assertEqual(chat.handle({"type": "user", "text": "讲个笑话"})[0]["text"], "好的")
+        self.assertEqual(opener.sent[0][0]["recent"], {"tool": "fight", "args": {"stage": "1-7", "times": 3}})
+
+    def test_failures_fall_back_to_a_short_answer(self):
+        import urllib.error
+
+        limit = urllib.error.HTTPError(llm.ENDPOINT, 429, "limit", {}, None)
+        down = urllib.error.HTTPError(llm.ENDPOINT, 502, "bad", {}, None)
+        for error, text in ((limit, llm.LIMIT), (down, llm.UNCLEAR),
+                            (urllib.error.URLError("no route"), llm.OFFLINE), (TimeoutError(), llm.OFFLINE)):
+            with self.subTest(error=error):
+                self.assertEqual(self.chat(self.opener(error=error)).handle({"type": "user", "text": "讲个笑话"})[0]["text"], text)
+        for answer in ([], {"reply": "  "}, {"tool": 3}, {"tool": "fight", "args": "1-7"}):
+            with self.subTest(answer=answer):
+                self.assertEqual(self.chat(self.opener(answer)).handle({"type": "user", "text": "讲个笑话"})[0]["text"], llm.UNCLEAR)
+
+    def test_cli_offline_flag_and_wait_message_on_stdout(self):
+        out = io.StringIO()
+        session = Session(status=idle_status(), llm=lambda text, s: "好的")
+        cli.json_lines(session, io.StringIO('{"type":"user","text":"讲个笑话"}\n'), out)
+        self.assertEqual([json.loads(line)["text"] for line in out.getvalue().splitlines()], ["让我想一下…", "好的"])
 
 
 if __name__ == "__main__":

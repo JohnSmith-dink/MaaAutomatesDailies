@@ -23,7 +23,7 @@ class Session:
               {"type": "stop"}                                 the window stops its job
     """
 
-    def __init__(self, status=None, llm=None, last=None):
+    def __init__(self, status=None, llm=None, last=None, on_wait=None):
         # status() returns (info, text); llm(text, session) returns (tool, args) or a reply str;
         # last() returns the launcher's saved 集成战略 / 生息演算 choices.
         self.status = status
@@ -31,6 +31,7 @@ class Session:
         self.last = last
         self.pending = None
         self.recent = None  # The Intent last started here, for follow-ups such as “再来一次”.
+        self.on_wait = on_wait  # Called with a message before the (slow) model is asked.
 
     def handle(self, message):
         kind = message.get("type") if isinstance(message, dict) else None
@@ -55,6 +56,8 @@ class Session:
         if found is None:
             if self.llm is None:
                 return [reply(FALLBACK)]
+            if self.on_wait is not None:
+                self.on_wait(reply("让我想一下…"))
             answer = self.llm(text, self)
             if isinstance(answer, str):
                 return [reply(answer)]

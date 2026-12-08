@@ -13,6 +13,7 @@ import zipfile
 from maa_config import CONFIG_FILE, STATE_DIR
 
 CST = timezone(timedelta(hours=8))
+CORE_LOG_TAIL_BYTES = 2 * 1024 * 1024
 
 
 def _username_patterns(username=None, home=None):
@@ -63,9 +64,19 @@ def export_diagnostics(output_dir=None, *, state_dir=None, app_dir=None, launche
     archive_name = f"MaaAutomatesDailies-diag-{now.strftime('%Y%m%d-%H%M%S')}.zip"
     archive_path = desktop / archive_name
 
-    def add_text_file(zf, arcname, source_path):
+    def add_text_file(zf, arcname, source_path, tail_bytes=None):
         try:
-            raw = source_path.read_text(encoding="utf-8", errors="replace")
+            if tail_bytes is None:
+                raw = source_path.read_text(encoding="utf-8", errors="replace")
+            else:
+                with source_path.open("rb") as handle:
+                    size = handle.seek(0, os.SEEK_END)
+                    handle.seek(max(0, size - tail_bytes))
+                    data = handle.read()
+                if size > tail_bytes:
+                    # Start on a whole line, not in the middle of one.
+                    data = data[data.find(b"\n") + 1:]
+                raw = data.decode("utf-8", errors="replace")
         except OSError:
             return
         zf.writestr(arcname, sanitize_text(raw, username=username, home=home).encode("utf-8"))
@@ -96,6 +107,14 @@ def export_diagnostics(output_dir=None, *, state_dir=None, app_dir=None, launche
         launcher_log = logs_dir / "launcher.log"
         if launcher_log.is_file():
             add_text_file(zf, "logs/launcher.log", launcher_log)
+
+        # MaaCore's own log (maa_run.py points its user dir at state/core): which screen MAA saw
+        # at each step. Only the end of it; the backup is the log before the last rotation.
+        core_debug = state / "core" / "debug"
+        for name in ("asst.log", "asst.bak.log"):
+            core_log = core_debug / name
+            if core_log.is_file():
+                add_text_file(zf, f"core/{name}", core_log, tail_bytes=CORE_LOG_TAIL_BYTES)
 
         # 3. Last 7 days of run records under runs/ (exclude notifications/ tokens and lock/tmp files)
         valid_days = {(today - timedelta(days=i)).isoformat() for i in range(7)}

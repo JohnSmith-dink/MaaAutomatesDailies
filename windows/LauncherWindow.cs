@@ -422,8 +422,10 @@ namespace MaaAutomatesDailies
             lastRunTitle = title;
             lastRun = action;
             currentPage = "home";
+            bool fromChat = chatRunPending;  // Read before the first await.
             bool ok = await Execute(title, action, true);
-            if (chatOpen && !closing) AddChat(false, ok ? title + " 做完了。" : title + " 没做完，详情看上面的状态。");
+            // Runs asked for in the chat always report back there, even if it was collapsed meanwhile.
+            if ((chatOpen || fromChat) && !closing) AddChat(false, ok ? title + " 做完了。" : title + " 没做完，详情看上面的状态。");
         }
 
         // Settings changes and checks: no progress card, buttons are disabled meanwhile.
@@ -1463,6 +1465,7 @@ namespace MaaAutomatesDailies
 
         internal static int RunOffscreenSmokeTest()
         {
+            smokeTest = true;
             var win = SampleWindow();
             foreach (string page in new[] { "home", "daily", "fight", "rogue", "reclaim", "history", "prefs", "advanced" })
             {
@@ -1527,12 +1530,30 @@ namespace MaaAutomatesDailies
             }
             RenderOffscreen(win, "home-chat-long", 1040, 720);
             CheckThinScrollBars((DependencyObject)win.Content);
+            // New messages go into the chat card in place; 正在想… goes away when the answer comes.
+            var listBefore = win.chatList;
+            int shown = listBefore.Children.Count;
+            win.SetThinking(true);
+            RenderOffscreen(win, "home-chat-thinking", 1040, 720);
+            win.AddChat(false, "好的，开始刷 CE-6 2 次。");
+            if (win.chatList == null || win.chatList.Children.Count == 0)
+                throw new InvalidOperationException("chat list missing after a reply");
+            if (win.chatThinking || win.chatThinkingBubble != null)
+                throw new InvalidOperationException("正在想… stayed after the reply");
+            listBefore = win.chatList;
+            shown = listBefore.Children.Count;
+            win.AddChat(false, "刷 CE-6 2 次 做完了。");
+            if (win.chatList != listBefore || win.chatList.Children.Count != shown + 1)
+                throw new InvalidOperationException("a new message rebuilt the chat instead of adding one bubble");
             win.chatOpen = false;
             RenderOffscreen(win, "home-chat-collapsed", 1040, 720);
             if (FindButton((DependencyObject)win.Content, "展开对话（") == null)
                 throw new InvalidOperationException("collapsed chat shows no 展开对话 button");
+            win.AddChat(false, "清日常 做完了。");
+            if (win.chatReopen == null || win.chatReopen.Text != "展开对话（1 条新消息）")
+                throw new InvalidOperationException("collapsed chat does not count new messages");
             win.OpenChat();
-            if (!win.chatOpen) throw new InvalidOperationException("chat did not reopen");
+            if (!win.chatOpen || win.chatUnread != 0) throw new InvalidOperationException("chat did not reopen");
             win.chatOpen = false;
 
             // First-run chat and the dialogs

@@ -22,6 +22,7 @@ namespace MaaAutomatesDailies
             internal bool Me;
             internal string Text;
             internal string ConfirmId;  // Set while the player still has to answer 确定 / 不用了.
+            internal UIElement Buttons;  // Its 确定 / 不用了 row on screen, removed once answered.
         }
 
         private const string ChatGreeting = "想做什么直接说就行。比如“帮我清日常”“刷1-7用完理智”“领一下奖励”。";
@@ -31,6 +32,14 @@ namespace MaaAutomatesDailies
         private readonly Grid chatField = new Grid();
         private Process chatProcess;
         private bool chatOpen;
+        private int chatUnread;         // Assistant messages that came while the chat was collapsed.
+        private bool chatThinking;      // The model is being asked; shows 正在想….
+        private bool chatRunPending;    // The run being started now was asked for in the chat.
+        private StackPanel chatList;    // The parts of the chat on screen, rebuilt by ChatPanel.
+        private ScrollViewer chatLog;
+        private UiButton chatReopen;
+        private Border chatThinkingBubble;
+        private static bool smokeTest;  // Off-screen smoke test: never start Python.
 
         private void InitChat()
         {
@@ -58,10 +67,23 @@ namespace MaaAutomatesDailies
 
         private void OpenChat()
         {
+            PrestartChat();
             if (chatOpen) return;
             chatOpen = true;
+            chatUnread = 0;
             Render();
             FocusChat();
+        }
+
+        // Python takes a few seconds to start, so the assistant starts when the box is opened,
+        // not when the first sentence is sent. Errors show up when a sentence is sent.
+        private void PrestartChat()
+        {
+            if (smokeTest || closing || (chatProcess != null && !chatProcess.HasExited)) return;
+            Dispatcher.BeginInvoke((Action)(() => {
+                if (closing || (chatProcess != null && !chatProcess.HasExited)) return;
+                try { StartChat(); } catch (Exception) { }
+            }), System.Windows.Threading.DispatcherPriority.Background);
         }
 
         private void FocusChat()
@@ -70,9 +92,18 @@ namespace MaaAutomatesDailies
                 System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
+        private string ReopenText()
+        {
+            return chatUnread > 0 ? "展开对话（" + chatUnread + " 条新消息）" : "展开对话（" + chatMessages.Count + " 条）";
+        }
+
         private UIElement ChatPanel()
         {
             var panel = Ui.Stack(8);
+            chatList = null;
+            chatLog = null;
+            chatReopen = null;
+            chatThinkingBubble = null;
             if (chatOpen)
             {
                 var header = new DockPanel();
@@ -83,34 +114,20 @@ namespace MaaAutomatesDailies
                 label.VerticalAlignment = VerticalAlignment.Center;
                 header.Children.Add(label);
 
-                var list = Ui.Stack(8);
-                foreach (var m in chatMessages)
-                {
-                    var text = Ui.Text(m.Text, 14, m.Me ? Ui.OnAcc : Ui.Ink);
-                    var bubble = new Border {
-                        Background = m.Me ? Ui.Acc : Ui.Bg, CornerRadius = new CornerRadius(12),
-                        Padding = new Thickness(12, 8, 12, 8), MaxWidth = 560, Child = text,
-                        HorizontalAlignment = m.Me ? HorizontalAlignment.Right : HorizontalAlignment.Left
-                    };
-                    list.Children.Add(bubble);
-                    if (m.ConfirmId != null)
-                    {
-                        string id = m.ConfirmId;
-                        var yes = new UiButton("确定", ButtonKind.Primary, true, false, () => AnswerConfirm(id, true));
-                        var no = new UiButton("不用了", ButtonKind.Normal, true, false, () => AnswerConfirm(id, false));
-                        list.Children.Add(Ui.Row(yes, no));
-                    }
-                }
+                chatList = Ui.Stack(8);
+                foreach (var m in chatMessages) AppendBubble(m);
+                if (chatThinking) ShowThinkingBubble();
                 var log = new ScrollViewer { MaxHeight = 250, VerticalScrollBarVisibility = ScrollBarVisibility.Visible,
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = list, Focusable = false };
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = chatList, Focusable = false };
                 log.Loaded += delegate { log.ScrollToBottom(); };
+                chatLog = log;
                 panel.Children.Add(Ui.CardBox(Ui.Stack(10, header, log), "", 16));
             }
             else if (chatMessages.Count > 0)
             {
-                var reopen = new UiButton("展开对话（" + chatMessages.Count + " 条）", ButtonKind.Normal, true, false, OpenChat);
-                reopen.HorizontalAlignment = HorizontalAlignment.Left;
-                panel.Children.Add(reopen);
+                chatReopen = new UiButton(ReopenText(), ButtonKind.Normal, true, false, OpenChat);
+                chatReopen.HorizontalAlignment = HorizontalAlignment.Left;
+                panel.Children.Add(chatReopen);
             }
             var send = new UiButton("发送", ButtonKind.Primary, false, false, SendChat);
             DockPanel.SetDock(send, Dock.Right);
@@ -122,12 +139,79 @@ namespace MaaAutomatesDailies
             return panel;
         }
 
+        private static Border Bubble(string text, bool me, System.Windows.Media.Brush ink)
+        {
+            return new Border {
+                Background = me ? Ui.Acc : Ui.Bg, CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 8, 12, 8), MaxWidth = 560, Child = Ui.Text(text, 14, ink),
+                HorizontalAlignment = me ? HorizontalAlignment.Right : HorizontalAlignment.Left
+            };
+        }
+
+        private void AppendBubble(ChatMessage m)
+        {
+            chatList.Children.Add(Bubble(m.Text, m.Me, m.Me ? Ui.OnAcc : Ui.Ink));
+            m.Buttons = null;
+            if (m.ConfirmId != null)
+            {
+                string id = m.ConfirmId;
+                var yes = new UiButton("确定", ButtonKind.Primary, true, false, () => AnswerConfirm(id, true));
+                var no = new UiButton("不用了", ButtonKind.Normal, true, false, () => AnswerConfirm(id, false));
+                m.Buttons = Ui.Row(yes, no);
+                chatList.Children.Add(m.Buttons);
+            }
+        }
+
+        // The chat on screen right now, if there is one to add to.
+        private bool ChatShown
+        {
+            get { return chatOpen && currentPage == "home" && chatList != null && !setupChatActive; }
+        }
+
+        private void ShowThinkingBubble()
+        {
+            if (chatThinkingBubble != null) return;
+            chatThinkingBubble = Bubble("正在想…", false, Ui.Ink3);
+            chatList.Children.Add(chatThinkingBubble);
+        }
+
+        private void SetThinking(bool on)
+        {
+            chatThinking = on;
+            if (!ChatShown) return;
+            if (on)
+            {
+                ShowThinkingBubble();
+                chatLog.ScrollToBottom();
+            }
+            else if (chatThinkingBubble != null)
+            {
+                chatList.Children.Remove(chatThinkingBubble);
+                chatThinkingBubble = null;
+            }
+        }
+
+        // Adds one bubble in place; only the chat card changes, not the whole page.
         private void AddChat(bool me, string text, string confirmId = null)
         {
             if (closing || String.IsNullOrEmpty(text)) return;
-            chatMessages.Add(new ChatMessage { Me = me, Text = text, ConfirmId = confirmId });
-            if (chatMessages.Count > 60) chatMessages.RemoveRange(1, chatMessages.Count - 60);
-            if (chatOpen && currentPage == "home") Render();
+            if (!me) SetThinking(false);
+            var message = new ChatMessage { Me = me, Text = text, ConfirmId = confirmId };
+            chatMessages.Add(message);
+            bool trimmed = chatMessages.Count > 60;
+            if (trimmed) chatMessages.RemoveRange(1, chatMessages.Count - 60);
+            if (!chatOpen && !me) chatUnread++;
+            if (ChatShown)
+            {
+                if (trimmed) { Render(); return; }
+                AppendBubble(message);
+                chatLog.ScrollToBottom();
+            }
+            else if (!chatOpen && currentPage == "home" && !setupChatActive)
+            {
+                if (chatReopen != null) chatReopen.Text = ReopenText();
+                else Render();
+            }
         }
 
         private void SendChat()
@@ -135,18 +219,27 @@ namespace MaaAutomatesDailies
             string text = (chatBox.Text ?? "").Trim();
             if (text.Length == 0) return;
             chatBox.Text = "";
-            chatOpen = true;
+            if (!chatOpen)
+            {
+                chatOpen = true;
+                chatUnread = 0;
+                Render();
+            }
             AddChat(true, text);
-            Render();
             FocusChat();
             WriteChat(new Dictionary<string, object> { { "type", "user" }, { "text", text } });
         }
 
         private void AnswerConfirm(string id, bool accept)
         {
-            foreach (var m in chatMessages) if (m.ConfirmId == id) m.ConfirmId = null;
+            foreach (var m in chatMessages)
+            {
+                if (m.ConfirmId != id) continue;
+                m.ConfirmId = null;
+                if (m.Buttons != null && chatList != null) chatList.Children.Remove(m.Buttons);
+                m.Buttons = null;
+            }
             AddChat(true, accept ? "确定" : "不用了");
-            Render();
             WriteChat(new Dictionary<string, object> { { "type", "confirm" }, { "id", id }, { "accept", accept } });
         }
 
@@ -226,6 +319,9 @@ namespace MaaAutomatesDailies
             message.TryGetValue("type", out type);
             switch (type as string)
             {
+                case "thinking":
+                    SetThinking(true);
+                    break;
                 case "reply":
                     AddChat(false, ChatString(message, "text"));
                     break;
@@ -233,10 +329,12 @@ namespace MaaAutomatesDailies
                     AddChat(false, ChatString(message, "text"), ChatString(message, "id"));
                     break;
                 case "stop":
+                    SetThinking(false);
                     if (busy) StopRunNow();
                     else AddChat(false, "现在没有我能停的任务。");
                     break;
                 case "run":
+                    SetThinking(false);
                     object raw;
                     message.TryGetValue("args", out raw);
                     var list = raw as IEnumerable;
@@ -261,9 +359,14 @@ namespace MaaAutomatesDailies
                 return;
             }
             string[] rest = args.Skip(1).ToArray();
-            if (rest.Length == 0) { RunDailyClick(); return; }
-            RememberChatChoice(rest);
-            RunTask(String.IsNullOrEmpty(summary) ? "单次运行" : summary, () => RunOneOff(rest));
+            chatRunPending = true;
+            try
+            {
+                if (rest.Length == 0) { RunDailyClick(); return; }
+                RememberChatChoice(rest);
+                RunTask(String.IsNullOrEmpty(summary) ? "单次运行" : summary, () => RunOneOff(rest));
+            }
+            finally { chatRunPending = false; }
         }
 
         // A 集成战略 / 生息演算 run from the chat becomes the home card's "last choice" too.

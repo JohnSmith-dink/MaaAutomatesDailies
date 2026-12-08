@@ -412,7 +412,7 @@ class LlmTests(unittest.TestCase):
         waits = []
         out = self.chat(opener, waits).handle({"type": "user", "text": "最近缺钱，帮我弄一点"})
         self.assertEqual(out[0]["args"], ["run_daily.py", "--fight", "CE-6", "--times", "2"])
-        self.assertEqual(waits, [{"type": "reply", "text": "让我想一下…"}])
+        self.assertEqual(waits, [{"type": "thinking"}])
         body, url, _ = opener.sent[0]
         self.assertEqual((body["text"], body["recent"], url), ("最近缺钱，帮我弄一点", None, llm.ENDPOINT))
 
@@ -449,7 +449,24 @@ class LlmTests(unittest.TestCase):
         out = io.StringIO()
         session = Session(status=idle_status(), llm=lambda text, s: "好的")
         cli.json_lines(session, io.StringIO('{"type":"user","text":"讲个笑话"}\n'), out)
-        self.assertEqual([json.loads(line)["text"] for line in out.getvalue().splitlines()], ["让我想一下…", "好的"])
+        self.assertEqual([json.loads(line) for line in out.getvalue().splitlines()],
+                         [{"type": "thinking"}, {"type": "reply", "text": "好的"}])
+
+    def test_examples_only_the_first_time(self):
+        from agent import session as session_module
+
+        chat = self.chat(self.opener(error=TimeoutError()))
+        first = chat.handle({"type": "user", "text": "讲个笑话"})[0]["text"]
+        second = chat.handle({"type": "user", "text": "再讲一个笑话"})[0]["text"]
+        self.assertEqual(first, llm.OFFLINE)
+        self.assertEqual(second, session_module.SHORTER[llm.OFFLINE])
+        self.assertNotIn("刷1-7", second)
+        offline = Session(status=idle_status())
+        self.assertEqual(offline.handle({"type": "user", "text": "讲个笑话"})[0]["text"], session_module.FALLBACK)
+        self.assertEqual(offline.handle({"type": "user", "text": "讲个笑话"})[0]["text"], session_module.AGAIN)
+        replied = self.chat(self.opener({"reply": "好的"}))
+        replied.handle({"type": "user", "text": "讲个笑话"})
+        self.assertEqual(replied.handle({"type": "user", "text": "讲个笑话"})[0]["text"], "好的")
 
 
 class PackagingTests(unittest.TestCase):

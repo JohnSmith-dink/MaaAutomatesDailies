@@ -463,6 +463,12 @@ namespace MaaAutomatesDailies
             page.Children.Add(listCard);
             if (NormalizeFightPlan(fightPlan) == "custom")
                 page.Children.Add(Ui.Sub("刷理智现在用的是自己改过的 daily_tasks.json，选一个刷图目标就会换回内置方案。"));
+
+            // Toggles above save as they change, so this runs with what is on screen.
+            var go = new UiButton("立即清日常", ButtonKind.Primary, false, true, RunDailyClick) { IsEnabled = CanStart };
+            var hint = Ui.Sub("改过的勾选已经保存，会按现在的设置跑。");
+            hint.VerticalAlignment = VerticalAlignment.Center;
+            page.Children.Add(Ui.Row(go, hint));
             return page;
         }
 

@@ -35,9 +35,12 @@ namespace MaaAutomatesDailies
         private int chatUnread;         // Assistant messages that came while the chat was collapsed.
         private bool chatThinking;      // The model is being asked; shows 正在想….
         private bool chatRunPending;    // The run being started now was asked for in the chat.
-        private StackPanel chatList;    // The parts of the chat on screen, rebuilt by ChatPanel.
+        private const double ChatSheetMaxHeight = 420;
+        private ContentControl chatSheetHost;  // Over the bottom of the page, just above the input bar.
+        private StackPanel chatList;    // The open chat's bubbles, built by RenderChat.
+        private int chatListCount;      // Messages chatList shows.
         private ScrollViewer chatLog;
-        private UiButton chatReopen;
+        private UiButton chatReopen;    // 展开对话（…） above the input bar.
         private Border chatThinkingBubble;
         private static bool smokeTest;  // Off-screen smoke test: never start Python.
 
@@ -58,7 +61,7 @@ namespace MaaAutomatesDailies
             chatBox.TextChanged += delegate { chatHint.Visibility = chatBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; };
             chatBox.PreviewKeyDown += (sender, e) => {
                 if (e.Key == Key.Enter) { e.Handled = true; SendChat(); }
-                else if (e.Key == Key.Escape && chatOpen) { e.Handled = true; chatOpen = false; Render(); FocusChat(); }
+                else if (e.Key == Key.Escape && chatOpen) { e.Handled = true; CloseChat(); }
             };
             chatBox.GotKeyboardFocus += delegate { OpenChat(); };
             // A click while the box already has focus (after 收起 or Esc) gives no focus event.
@@ -71,7 +74,7 @@ namespace MaaAutomatesDailies
             if (chatOpen) return;
             chatOpen = true;
             chatUnread = 0;
-            Render();
+            RenderChat();
             FocusChat();
         }
 
@@ -97,46 +100,71 @@ namespace MaaAutomatesDailies
             return chatUnread > 0 ? "展开对话（" + chatUnread + " 条新消息）" : "展开对话（" + chatMessages.Count + " 条）";
         }
 
-        private UIElement ChatPanel()
+        // The input bar fixed under every page (Shell puts it in the window's bottom row). Built once.
+        private UIElement BuildChatDock()
         {
-            var panel = Ui.Stack(8);
-            chatList = null;
-            chatLog = null;
-            chatReopen = null;
-            chatThinkingBubble = null;
-            if (chatOpen)
-            {
-                var header = new DockPanel();
-                var close = new UiButton("收起", ButtonKind.Normal, true, false, () => { chatOpen = false; Render(); });
-                DockPanel.SetDock(close, Dock.Right);
-                header.Children.Add(close);
-                var label = Ui.Lbl("助手 · 常用说法在本机处理，没听懂的会发到 mad.kalts.it 交给模型理解");
-                label.VerticalAlignment = VerticalAlignment.Center;
-                header.Children.Add(label);
-
-                chatList = Ui.Stack(8);
-                foreach (var m in chatMessages) AppendBubble(m);
-                if (chatThinking) ShowThinkingBubble();
-                var log = new ScrollViewer { MaxHeight = 250, VerticalScrollBarVisibility = ScrollBarVisibility.Visible,
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = chatList, Focusable = false };
-                log.Loaded += delegate { log.ScrollToBottom(); };
-                chatLog = log;
-                panel.Children.Add(Ui.CardBox(Ui.Stack(10, header, log), "", 16));
-            }
-            else if (chatMessages.Count > 0)
-            {
-                chatReopen = new UiButton(ReopenText(), ButtonKind.Normal, true, false, OpenChat);
-                chatReopen.HorizontalAlignment = HorizontalAlignment.Left;
-                panel.Children.Add(chatReopen);
-            }
+            chatReopen = new UiButton("", ButtonKind.Normal, true, false, OpenChat);
+            chatReopen.HorizontalAlignment = HorizontalAlignment.Left;
+            chatReopen.Margin = new Thickness(0, 0, 0, 8);
+            chatReopen.Tag = "keep-margin";
             var send = new UiButton("发送", ButtonKind.Primary, false, false, SendChat);
             DockPanel.SetDock(send, Dock.Right);
             send.Margin = new Thickness(8, 0, 0, 0);
             var row = new DockPanel();
             row.Children.Add(send);
             row.Children.Add(chatField);
-            panel.Children.Add(Ui.CardBox(Ui.Stack(0, row), "", 8));
-            return panel;
+            return Ui.Stack(0, chatReopen, Ui.CardBox(Ui.Stack(0, row), "", 8));
+        }
+
+        // Shows the chat as it should be: the log opened upward over the page, or just the input bar.
+        // Cheap when nothing changed, so Render() calls it too.
+        private void RenderChat()
+        {
+            if (chatSheetHost == null || closing) return;
+            chatReopen.Text = ReopenText();
+            chatReopen.Visibility = !chatOpen && chatMessages.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (!chatOpen)
+            {
+                chatSheetHost.Content = null;
+                chatList = null;
+                chatLog = null;
+                chatThinkingBubble = null;
+                return;
+            }
+            if (chatList != null && chatListCount == chatMessages.Count) return;
+
+            var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var close = new UiButton("收起", ButtonKind.Normal, true, false, CloseChat);
+            DockPanel.SetDock(close, Dock.Right);
+            header.Children.Add(close);
+            var label = Ui.Lbl("助手 · 常用说法在本机处理，没听懂的会发到 mad.kalts.it 交给模型理解");
+            label.VerticalAlignment = VerticalAlignment.Center;
+            header.Children.Add(label);
+
+            chatList = Ui.Stack(8);
+            chatThinkingBubble = null;
+            foreach (var m in chatMessages) AppendBubble(m);
+            chatListCount = chatMessages.Count;
+            if (chatThinking) ShowThinkingBubble();
+            var log = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Visible,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = chatList, Focusable = false };
+            log.Loaded += delegate { log.ScrollToBottom(); };
+            chatLog = log;
+            var body = new DockPanel();
+            DockPanel.SetDock(header, Dock.Top);
+            body.Children.Add(header);
+            body.Children.Add(log);
+            chatSheetHost.Content = new Border {
+                Background = Ui.Card, BorderBrush = Ui.Line, BorderThickness = new Thickness(1, 1, 1, 0),
+                CornerRadius = new CornerRadius(12, 12, 0, 0), Padding = new Thickness(16, 12, 16, 12),
+                MaxHeight = ChatSheetMaxHeight, Child = body
+            };
+        }
+
+        private void CloseChat()
+        {
+            chatOpen = false;
+            RenderChat();
         }
 
         private static Border Bubble(string text, bool me, System.Windows.Media.Brush ink)
@@ -165,7 +193,7 @@ namespace MaaAutomatesDailies
         // The chat on screen right now, if there is one to add to.
         private bool ChatShown
         {
-            get { return chatOpen && currentPage == "home" && chatList != null && !setupChatActive; }
+            get { return chatOpen && chatList != null && !setupChatActive; }
         }
 
         private void ShowThinkingBubble()
@@ -201,17 +229,15 @@ namespace MaaAutomatesDailies
             bool trimmed = chatMessages.Count > 60;
             if (trimmed) chatMessages.RemoveRange(1, chatMessages.Count - 60);
             if (!chatOpen && !me) chatUnread++;
-            if (ChatShown)
+            if (ChatShown && !trimmed)
             {
-                if (trimmed) { Render(); return; }
                 AppendBubble(message);
+                chatListCount = chatMessages.Count;
                 chatLog.ScrollToBottom();
+                return;
             }
-            else if (!chatOpen && currentPage == "home" && !setupChatActive)
-            {
-                if (chatReopen != null) chatReopen.Text = ReopenText();
-                else Render();
-            }
+            if (trimmed) chatList = null;
+            RenderChat();
         }
 
         private void SendChat()
@@ -223,7 +249,7 @@ namespace MaaAutomatesDailies
             {
                 chatOpen = true;
                 chatUnread = 0;
-                Render();
+                RenderChat();
             }
             AddChat(true, text);
             FocusChat();

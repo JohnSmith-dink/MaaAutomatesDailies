@@ -1530,6 +1530,17 @@ namespace MaaAutomatesDailies
             }
             RenderOffscreen(win, "home-chat-long", 1040, 720);
             CheckThinScrollBars((DependencyObject)win.Content);
+            // The open log sits over the page above the input bar, never taller than the cap.
+            double sheet = win.chatSheetHost.ActualHeight;
+            if (sheet < 100 || sheet > ChatSheetMaxHeight + 0.5)
+                throw new InvalidOperationException("chat log height " + sheet + " outside 100.." + ChatSheetMaxHeight);
+            // The input bar and the open chat stay on other pages too.
+            win.currentPage = "daily";
+            RenderOffscreen(win, "daily-chat", 1040, 720);
+            if (win.chatList == null || FindButton((DependencyObject)win.Content, "发送") == null)
+                throw new InvalidOperationException("chat missing on 日常");
+            win.currentPage = "home";
+            RenderOffscreen(win, "home-chat-long-again", 1040, 720);
             // New messages go into the chat card in place; 正在想… goes away when the answer comes.
             var listBefore = win.chatList;
             int shown = listBefore.Children.Count;

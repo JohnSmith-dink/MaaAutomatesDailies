@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 
 ENDPOINT = "https://mad.kalts.it/api/chat"
-TIMEOUT_SECONDS = 12
+TIMEOUT_SECONDS = 20  # The server gives the model up to 15 s.
 EXAMPLES = "常用说法不受影响，比如“清日常”“刷1-7用完理智”“打5局萨卡兹”。"
 LIMIT = "今天交给模型理解的次数用完了，明天再试。" + EXAMPLES
 OFFLINE = "这句我没听懂，也连不上 mad.kalts.it 请模型帮忙。" + EXAMPLES

@@ -66,7 +66,7 @@ class LoginResumeTests(unittest.TestCase):
             with self.assertRaises(daily.AlreadyRunning), daily.single_run():
                 self.fail("The scheduled task acquired the daily lock during login")
             if not seen:
-                self.assertEqual(self.click(), 2)  # Second activation during the wait.
+                self.assertEqual(self.click(), daily.EXIT_ALREADY_RUNNING)  # Second activation during the wait.
             seen.append(True)
             return len(seen) in (2, 4, 5)
 

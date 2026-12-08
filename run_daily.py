@@ -63,6 +63,10 @@ def game_day():
     return (datetime.now(CST) - timedelta(hours=4)).date().isoformat()
 
 
+# Exit code for "another run holds the lock". Not 2: argparse and early startup errors exit 2.
+EXIT_ALREADY_RUNNING = 75
+
+
 class AlreadyRunning(Exception):
     pass
 
@@ -965,7 +969,7 @@ def main_setup(args):
             result = setup_game(args.apk) if args.setup_game else setup_login(args.probe_file)
     except AlreadyRunning as exc:
         LOG.warning("%s", exc)
-        return 2
+        return EXIT_ALREADY_RUNNING
     except LoginRequired as exc:
         LOG.info("%s", exc)
         return 3
@@ -1036,7 +1040,7 @@ def main_fight(args):
                 clear_active_run(state_dir=STATE)
     except AlreadyRunning as exc:
         LOG.warning("%s", exc)
-        return 2
+        return EXIT_ALREADY_RUNNING
     except Exception:
         LOG.exception("Could not initialize the one-off fight.")
         return 1
@@ -1126,7 +1130,7 @@ def main(*, installed=False):
         return 0
     except AlreadyRunning as exc:
         LOG.warning("%s", exc)
-        return 2
+        return EXIT_ALREADY_RUNNING
     except Exception:
         LOG.exception("Could not initialize the daily run.")
         if not args.check:

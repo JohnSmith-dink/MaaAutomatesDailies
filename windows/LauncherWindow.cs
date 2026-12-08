@@ -56,6 +56,10 @@ namespace MaaAutomatesDailies
         private string lastErrorStage;
         private string lastErrorKind;
         private string sessionFailureStage;
+        // The last line a failed command printed, shown on the failure card so an odd exit is not silent.
+        private string sessionFailureDetail;
+        // run_daily.py exits 75 when another run holds the lock (2 is argparse / startup errors).
+        private const int AlreadyRunningExit = 75;
         private string sessionFailureKind;
         private string failureActionMode = "retry";
         private bool waitingForLogin;
@@ -383,6 +387,7 @@ namespace MaaAutomatesDailies
         {
             sessionFailureStage = null;
             sessionFailureKind = null;
+            sessionFailureDetail = null;
         }
 
         // Run the last thing the player started again; after a restart that is the daily routine.
@@ -502,7 +507,7 @@ namespace MaaAutomatesDailies
             catch (CommandFailed ex)
             {
                 if (closing || stopping) throw;
-                if (ex.ExitCode == 2) return "已有任务正在运行，等它结束再试。";
+                if (ex.ExitCode == AlreadyRunningExit) return "已有任务正在运行，等它结束再试。";
                 if (ex.ExitCode != 3) throw;
                 needsLogin = true;
             }
@@ -991,7 +996,7 @@ namespace MaaAutomatesDailies
             catch (CommandFailed ex)
             {
                 if (closing) throw;
-                if (ex.ExitCode == 2) return "已有日常正在运行。";
+                if (ex.ExitCode == AlreadyRunningExit) return "已有日常正在运行。";
                 if (ex.ExitCode == 3)
                 {
                     lastErrorStage = "Login";
@@ -1027,7 +1032,7 @@ namespace MaaAutomatesDailies
             catch (CommandFailed ex)
             {
                 if (closing) throw;
-                if (ex.ExitCode == 2) return "已有日常正在运行。";
+                if (ex.ExitCode == AlreadyRunningExit) return "已有日常正在运行。";
                 if (ex.ExitCode == 3) needsLogin = true;
                 else throw;
             }
@@ -1202,7 +1207,7 @@ namespace MaaAutomatesDailies
                         var result = json.Deserialize<SetupReply>(last);
                         if (result != null && !String.IsNullOrEmpty(result.error)) reason = result.error;
                     }
-                    if (args.Contains(System.IO.Path.Combine(AppFolder, "run_daily.py")) && process.ExitCode == 2)
+                    if (args.Contains(System.IO.Path.Combine(AppFolder, "run_daily.py")) && process.ExitCode == AlreadyRunningExit)
                         reason = "另一项日常任务正在运行。";
                     throw new CommandFailed(process.ExitCode, reason);
                 }
@@ -1244,6 +1249,7 @@ namespace MaaAutomatesDailies
                 else if (showProgressView || setupChatActive)
                 {
                     sessionFailureStage = ClassifyFailure(ex);
+                    sessionFailureDetail = FailureDetail(ex);
                     sessionFailureKind = String.IsNullOrEmpty(lastErrorKind) ? "failure" : lastErrorKind;
                 }
             }
@@ -1272,6 +1278,39 @@ namespace MaaAutomatesDailies
             if (outputBox.Text.Length > 90000) outputBox.Text = outputBox.Text.Substring(30000);
             outputBox.AppendText(value + Environment.NewLine);
             outputBox.ScrollToEnd();
+            WriteLauncherLog(value);
+        }
+
+        private static string FailureDetail(Exception ex)
+        {
+            var failed = ex as CommandFailed;
+            if (failed == null || String.IsNullOrWhiteSpace(failed.Reason)) return null;
+            string[] lines = failed.Reason.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            string line = lines.Length == 0 ? "" : lines[lines.Length - 1].Trim();
+            if (line.Length > 160) line = line.Substring(0, 160) + "…";
+            return "退出码 " + failed.ExitCode + (line.Length == 0 ? "" : "：" + line);
+        }
+
+        // The run log also goes to logs\launcher.log so a diagnostics package carries it.
+        // Over 1 MB the older half is dropped. Logging must never break the launcher.
+        private static readonly string LauncherLogPath = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"MAA-Daily\logs\launcher.log");
+
+        private static void WriteLauncherLog(string value)
+        {
+            try
+            {
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(LauncherLogPath));
+                var info = new FileInfo(LauncherLogPath);
+                if (info.Exists && info.Length > 1024 * 1024)
+                {
+                    string text = File.ReadAllText(LauncherLogPath, Encoding.UTF8);
+                    int cut = text.IndexOf('\n', text.Length / 2);
+                    File.WriteAllText(LauncherLogPath, cut < 0 ? "" : text.Substring(cut + 1), new UTF8Encoding(false));
+                }
+                File.AppendAllText(LauncherLogPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + value + Environment.NewLine, new UTF8Encoding(false));
+            }
+            catch (Exception) { }
         }
 
         private void OpenLogDirectory()

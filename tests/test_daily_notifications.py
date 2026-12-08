@@ -65,7 +65,7 @@ class NotificationTests(unittest.TestCase):
     def test_routine_outcomes(self):
         self.assertEqual(self.invoke(), 0)
         self.assertEqual(self.invoke(ValueError("bad setup"), check=True), 1)
-        self.assertEqual(self.invoke(locked=True), 2)
+        self.assertEqual(self.invoke(locked=True), 75)
         self.send.assert_not_called()
         self.assertEqual(self.invoke(RuntimeError("home screen unavailable")), 1)
         self.assertEqual(self.invoke(run_daily.LoginRequired("verification required")), 3)
@@ -86,3 +86,12 @@ class NotificationTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 run_daily.run_module("maa_run.py", [], self.attempt)
         self.assertEqual(self.attempt.stage, "Fight")
+
+
+class AlreadyRunningExitCodeTests(unittest.TestCase):
+    def test_launcher_and_run_daily_agree_on_75(self):
+        # 2 belongs to argparse / startup errors; the launcher must not read it as "already running".
+        self.assertEqual(run_daily.EXIT_ALREADY_RUNNING, 75)
+        source = (Path(__file__).resolve().parents[1] / "windows" / "LauncherWindow.cs").read_text(encoding="utf-8")
+        self.assertIn("AlreadyRunningExit = 75", source)
+        self.assertNotIn("ExitCode == 2", source)

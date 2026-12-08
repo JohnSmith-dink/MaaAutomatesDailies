@@ -51,12 +51,17 @@ namespace MaaAutomatesDailies
                 if (e.Key == Key.Enter) { e.Handled = true; SendChat(); }
                 else if (e.Key == Key.Escape && chatOpen) { e.Handled = true; chatOpen = false; Render(); FocusChat(); }
             };
-            chatBox.GotKeyboardFocus += delegate {
-                if (chatOpen) return;
-                chatOpen = true;
-                Render();
-                FocusChat();
-            };
+            chatBox.GotKeyboardFocus += delegate { OpenChat(); };
+            // A click while the box already has focus (after 收起 or Esc) gives no focus event.
+            chatField.PreviewMouseLeftButtonDown += delegate { OpenChat(); };
+        }
+
+        private void OpenChat()
+        {
+            if (chatOpen) return;
+            chatOpen = true;
+            Render();
+            FocusChat();
         }
 
         private void FocusChat()
@@ -100,6 +105,12 @@ namespace MaaAutomatesDailies
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = list, Focusable = false };
                 log.Loaded += delegate { log.ScrollToBottom(); };
                 panel.Children.Add(Ui.CardBox(Ui.Stack(10, header, log), "", 16));
+            }
+            else if (chatMessages.Count > 0)
+            {
+                var reopen = new UiButton("展开对话（" + chatMessages.Count + " 条）", ButtonKind.Normal, true, false, OpenChat);
+                reopen.HorizontalAlignment = HorizontalAlignment.Left;
+                panel.Children.Add(reopen);
             }
             var send = new UiButton("发送", ButtonKind.Primary, false, false, SendChat);
             DockPanel.SetDock(send, Dock.Right);

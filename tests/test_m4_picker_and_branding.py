@@ -63,7 +63,7 @@ class EmulatorPickerMetadataTests(unittest.TestCase):
 
 
 class InstallerAndBrandingTests(unittest.TestCase):
-    def test_installer_preserves_upgrade_identifiers_and_one_time_desktop_shortcut(self):
+    def test_installer_preserves_upgrade_identifiers_and_restores_desktop_shortcut(self):
         iss = (ROOT / "windows" / "installer.iss").read_text(encoding="utf-8")
         self.assertIn('#define DisplayName "MAD方舟日常托管"', iss)
         self.assertIn('AppUserModelID: "MaaAutomatesDailies.Launcher"', iss)
@@ -72,8 +72,9 @@ class InstallerAndBrandingTests(unittest.TestCase):
         self.assertIn('[InstallDelete]', iss)
         self.assertIn('{userprograms}\\{#Product}.lnk', iss)
         self.assertIn('{userdesktop}\\{#DisplayName}', iss)
-        self.assertIn('Check: ShouldCreateDesktopShortcut', iss)
-        self.assertIn('DesktopShortcutOffered', iss)
+        # Every install puts a missing desktop shortcut back; no one-time flag.
+        self.assertNotIn('ShouldCreateDesktopShortcut', iss)
+        self.assertNotIn('DesktopShortcutOffered', iss)
 
     def test_notify_daily_accepts_resolution_stage(self):
         ps1 = (ROOT / "notify-daily.ps1").read_text(encoding="utf-8")

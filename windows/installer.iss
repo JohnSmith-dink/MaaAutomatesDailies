@@ -46,7 +46,7 @@ Type: files; Name: "{userprograms}\{#Product}.lnk"
 
 [Icons]
 Name: "{userprograms}\{#DisplayName}"; Filename: "{app}\{#Product}.exe"; WorkingDir: "{app}"; AppUserModelID: "MaaAutomatesDailies.Launcher"; AppUserModelToastActivatorCLSID: "E45F7000-A0DA-4C54-B13D-FC7E342BA801"
-Name: "{userdesktop}\{#DisplayName}"; Filename: "{app}\{#Product}.exe"; WorkingDir: "{app}"; Check: ShouldCreateDesktopShortcut
+Name: "{userdesktop}\{#DisplayName}"; Filename: "{app}\{#Product}.exe"; WorkingDir: "{app}"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\MaaAutomatesDailies.Launcher"; ValueType: string; ValueName: "DisplayName"; ValueData: "{#DisplayName}"; Flags: uninsdeletekey
@@ -65,17 +65,6 @@ Filename: "{app}\{#Product}.exe"; WorkingDir: "{app}"; Flags: nowait skipifsilen
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\app\register-task.ps1"" -UnregisterThisInstallation"; Flags: runhidden waituntilterminated; RunOnceId: "UnregisterThisInstallation"
 
 [Code]
-function ShouldCreateDesktopShortcut: Boolean;
-begin
-  Result := not RegValueExists(HKCU, 'Software\MaaAutomatesDailies', 'DesktopShortcutOffered');
-end;
-
-procedure CurStepChanged(CurStep: TSetupStep);
-begin
-  if CurStep = ssPostInstall then
-    RegWriteDWordValue(HKCU, 'Software\MaaAutomatesDailies', 'DesktopShortcutOffered', 1);
-end;
-
 procedure CurPageChanged(CurPageID: Integer);
 begin
   { Inno keeps the Ready page when no earlier page was shown. Queue the

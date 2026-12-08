@@ -1416,6 +1416,19 @@ namespace MaaAutomatesDailies
 
         // Every vertical scrollbar on screen must be the thin one (Ui.InstallThinScrollBars), and the
         // long chat must actually overflow so its bar is drawn.
+        private static UiButton FindButton(DependencyObject root, string prefix)
+        {
+            var b = root as UiButton;
+            if (b != null && b.Text != null && b.Text.StartsWith(prefix, StringComparison.Ordinal)) return b;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                var found = FindButton(VisualTreeHelper.GetChild(root, i), prefix);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
         private static void CheckThinScrollBars(DependencyObject root)
         {
             int vertical = 0, scrolling = 0;
@@ -1514,6 +1527,12 @@ namespace MaaAutomatesDailies
             }
             RenderOffscreen(win, "home-chat-long", 1040, 720);
             CheckThinScrollBars((DependencyObject)win.Content);
+            win.chatOpen = false;
+            RenderOffscreen(win, "home-chat-collapsed", 1040, 720);
+            if (FindButton((DependencyObject)win.Content, "展开对话（") == null)
+                throw new InvalidOperationException("collapsed chat shows no 展开对话 button");
+            win.OpenChat();
+            if (!win.chatOpen) throw new InvalidOperationException("chat did not reopen");
             win.chatOpen = false;
 
             // First-run chat and the dialogs

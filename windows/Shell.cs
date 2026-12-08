@@ -104,8 +104,37 @@ namespace MaaAutomatesDailies
             column.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             column.Children.Add(main);
             mainScroll.Content = column;
-            Grid.SetColumn(mainScroll, 1);
-            shellGrid.Children.Add(mainScroll);
+
+            // Right side: the page scrolls on top; the chat's input bar is fixed in the bottom row on
+            // every page. The open chat log sits over the bottom of the page, right above the bar.
+            var right = new Grid();
+            right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            right.Children.Add(mainScroll);
+            chatSheetHost = new ContentControl { Focusable = false, VerticalAlignment = VerticalAlignment.Bottom };
+            var sheetColumn = PageColumn(chatSheetHost);
+            sheetColumn.Margin = new Thickness(30, 0, 40, 0);  // 40: clear of the page's scrollbar.
+            sheetColumn.VerticalAlignment = VerticalAlignment.Bottom;
+            right.Children.Add(sheetColumn);
+            var dock = new Border {
+                Background = Ui.Bg, BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0),
+                Padding = new Thickness(30, 10, 40, 14), Child = PageColumn(BuildChatDock())
+            };
+            Grid.SetRow(dock, 1);
+            right.Children.Add(dock);
+            Grid.SetColumn(right, 1);
+            shellGrid.Children.Add(right);
+            RenderChat();
+        }
+
+        // Same width as the page: up to 900, left-aligned.
+        private static Grid PageColumn(UIElement child)
+        {
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 900 });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.Children.Add(child);
+            return grid;
         }
 
         private void Go(string page)
@@ -181,9 +210,10 @@ namespace MaaAutomatesDailies
             double offset = mainScroll.VerticalOffset;
             bool samePage = renderedPage == currentPage;
             foreach (var keep in new UIElement[] { maaBox, mumuBox, devicesBox, outputBox, otherStageBox, dailyTimePicker,
-                                                    runCard, loginCard, chatField })
+                                                    runCard, loginCard })
                 Detach(keep);
             pageHost.Content = BuildPage(currentPage);
+            RenderChat();
             renderedPage = currentPage;
             if (samePage) Dispatcher.BeginInvoke((Action)(() => mainScroll.ScrollToVerticalOffset(offset)),
                 System.Windows.Threading.DispatcherPriority.Loaded);

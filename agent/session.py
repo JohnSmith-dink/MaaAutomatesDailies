@@ -3,10 +3,20 @@
 import re
 
 from agent import guard, intents
+from agent import llm as llm_texts
 from agent.tools import ToolError, build_action
 
 
 FALLBACK = "这句我还没听懂。可以这样说：“帮我清日常”“刷1-7用完理智”“打5局萨卡兹”。说“帮助”看我会做的全部事情。"
+# After the examples were shown once, later misses get a short answer.
+AGAIN = "还是没听懂，换个说法试试，或者说“帮助”。"
+SHORTER = {
+    FALLBACK: AGAIN,
+    llm_texts.UNCLEAR: AGAIN,
+    llm_texts.OFFLINE: "没听懂，也还是连不上 mad.kalts.it。换个说法试试，或者说“帮助”。",
+    llm_texts.LIMIT: "今天交给模型的次数用完了，换个常用说法试试。",
+}
+THINKING = {"type": "thinking"}  # Sent before the (slow) model is asked; the window shows 正在想….
 # Typed answers while a 确定 / 不用了 question is open.
 YES = re.compile(r"^(?:好|好的|好啊|行|可以|确定|确认|嗯|对|是|没问题|ok|yes|y)[!！。.~啊吧的呀]*$", re.I)
 NO = re.compile(r"^(?:算了|不用了?|不要了?|取消|不了|别了|no|n)[!！。.~啊吧的呀]*$", re.I)
@@ -21,6 +31,7 @@ class Session:
               {"type": "confirm_request", "id": ..., "text": ...}
               {"type": "run", "args": [...], "summary": ...}   the window starts it
               {"type": "stop"}                                 the window stops its job
+              {"type": "thinking"}  via on_wait, before the model is asked
     """
 
     def __init__(self, status=None, llm=None, last=None, on_wait=None):
@@ -31,7 +42,8 @@ class Session:
         self.last = last
         self.pending = None
         self.recent = None  # The Intent last started here, for follow-ups such as “再来一次”.
-        self.on_wait = on_wait  # Called with a message before the (slow) model is asked.
+        self.on_wait = on_wait  # Called with THINKING before the (slow) model is asked.
+        self.examples_shown = False
 
     def handle(self, message):
         kind = message.get("type") if isinstance(message, dict) else None
@@ -55,12 +67,12 @@ class Session:
             return [reply(found.text)]
         if found is None:
             if self.llm is None:
-                return [reply(FALLBACK)]
+                return [reply(self.missed(FALLBACK))]
             if self.on_wait is not None:
-                self.on_wait(reply("让我想一下…"))
+                self.on_wait(dict(THINKING))
             answer = self.llm(text, self)
             if isinstance(answer, str):
-                return [reply(answer)]
+                return [reply(self.missed(answer))]
             tool, args = answer
         else:
             tool, args = found.tool, found.args
@@ -69,6 +81,15 @@ class Session:
         except ToolError as exc:
             return [reply(str(exc))]
         return self.perform(action)
+
+    def missed(self, text):
+        """Examples the first time; a short answer for later misses."""
+        if text not in SHORTER:
+            return text
+        if self.examples_shown:
+            return SHORTER[text]
+        self.examples_shown = True
+        return text
 
     def perform(self, action):
         if action.tool == "get_status":

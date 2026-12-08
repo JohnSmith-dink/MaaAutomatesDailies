@@ -220,7 +220,6 @@ namespace MaaAutomatesDailies
             two.Children.Add(left);
             two.Children.Add(weekCard);
             page.Children.Add(two);
-            page.Children.Add(ChatPanel());
             return page;
         }
 

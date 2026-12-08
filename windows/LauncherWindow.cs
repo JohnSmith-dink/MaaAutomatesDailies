@@ -1414,6 +1414,30 @@ namespace MaaAutomatesDailies
             using (var stream = File.Create(fullOut)) encoder.Save(stream);
         }
 
+        // Every vertical scrollbar on screen must be the thin one (Ui.InstallThinScrollBars), and the
+        // long chat must actually overflow so its bar is drawn.
+        private static void CheckThinScrollBars(DependencyObject root)
+        {
+            int vertical = 0, scrolling = 0;
+            var pending = new Stack<DependencyObject>();
+            pending.Push(root);
+            while (pending.Count > 0)
+            {
+                var node = pending.Pop();
+                var bar = node as System.Windows.Controls.Primitives.ScrollBar;
+                if (bar != null && bar.Orientation == Orientation.Vertical && bar.Visibility == Visibility.Visible)
+                {
+                    vertical++;
+                    if (bar.ActualWidth > 10.5)
+                        throw new InvalidOperationException("A vertical scrollbar is " + bar.ActualWidth + " wide; the thin style did not apply.");
+                    if (bar.Maximum > 0) scrolling++;
+                }
+                for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++) pending.Push(VisualTreeHelper.GetChild(node, i));
+            }
+            if (vertical < 2 || scrolling < 1)
+                throw new InvalidOperationException("Expected the page and chat scrollbars; found " + vertical + ", " + scrolling + " scrolling.");
+        }
+
         private static bool HasText(DependencyObject node, string text)
         {
             var block = node as TextBlock;
@@ -1483,6 +1507,13 @@ namespace MaaAutomatesDailies
             win.chatMessages.Add(new ChatMessage { Me = true, Text = "吃2瓶药刷1-7" });
             win.chatMessages.Add(new ChatMessage { Text = "刷 1-7 到理智用完，会用掉最多 2 瓶理智药。确定吗？", ConfirmId = "sample" });
             RenderOffscreen(win, "home-chat", 1040, 720);
+            for (int i = 0; i < 12; i++)
+            {
+                win.chatMessages.Add(new ChatMessage { Me = true, Text = "再刷" + (i + 1) + "次" });
+                win.chatMessages.Add(new ChatMessage { Text = "好的，开始刷 1-7 " + (i + 1) + " 次。" });
+            }
+            RenderOffscreen(win, "home-chat-long", 1040, 720);
+            CheckThinScrollBars((DependencyObject)win.Content);
             win.chatOpen = false;
 
             // First-run chat and the dialogs

@@ -452,5 +452,14 @@ class LlmTests(unittest.TestCase):
         self.assertEqual([json.loads(line)["text"] for line in out.getvalue().splitlines()], ["让我想一下…", "好的"])
 
 
+class PackagingTests(unittest.TestCase):
+    def test_every_agent_module_is_packaged(self):
+        root = Path(__file__).resolve().parents[1]
+        script = (root / "windows" / "build-release.ps1").read_text(encoding="utf-8")
+        for module in sorted((root / "agent").glob("*.py")):
+            with self.subTest(module=module.name):
+                self.assertIn("'" + module.name + "'", script)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -120,6 +120,7 @@ namespace MaaAutomatesDailies
                 Background = Ui.Bg, BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0),
                 Padding = new Thickness(30, 10, 40, 14), Child = PageColumn(BuildChatDock())
             };
+            chatDock = dock;
             Grid.SetRow(dock, 1);
             right.Children.Add(dock);
             Grid.SetColumn(right, 1);

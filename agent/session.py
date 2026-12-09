@@ -137,5 +137,5 @@ def reply(text):
 
 
 def start(action):
-    return [{"type": "run", "args": action.command(), "summary": action.summary},
-            reply("好的，开始" + action.summary + "。")]
+    # No 好的，开始… reply: the window shows the run as a card in the chat.
+    return [{"type": "run", "args": action.command(), "summary": action.summary}]

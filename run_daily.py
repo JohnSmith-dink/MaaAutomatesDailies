@@ -284,6 +284,42 @@ def open_game(adb, serial):
     raise RuntimeError("Arknights did not switch to landscape within 90 seconds.")
 
 
+# A 集成战略 / 生息演算 run that was stopped, timed out or crashed leaves the game inside it,
+# where MAA's StartUp cannot find the way back home. The next run reopens the game first:
+# a fresh start lands on the home screen, and the game keeps the unfinished run.
+UNFINISHED_PLAY = "unfinished_play.json"
+PLAY_TASKS = {"Roguelike": "集成战略", "Reclamation": "生息演算"}
+
+
+def mark_unfinished_play(profile):
+    """Called before a profile runs; True when it plays 集成战略 or 生息演算."""
+    names = [PLAY_TASKS[task] for task in profile if task in PLAY_TASKS]
+    if names:
+        write_json(STATE / UNFINISHED_PLAY, {"play": names[0], "started_at": datetime.now(CST).isoformat()})
+    return bool(names)
+
+
+def clear_unfinished_play():
+    with contextlib.suppress(FileNotFoundError):
+        (STATE / UNFINISHED_PLAY).unlink()
+
+
+def leave_unfinished_play(adb, serial, note):
+    """Closes the game when the last 集成战略 / 生息演算 run did not finish. True when it did."""
+    marker = STATE / UNFINISHED_PLAY
+    if not marker.is_file():
+        return False
+    try:
+        play = json.loads(marker.read_text(encoding="utf-8")).get("play") or "集成战略"
+    except (OSError, ValueError, AttributeError):
+        play = "集成战略"
+    LOG.info("The last %s run did not finish; reopening Arknights to leave it.", play)
+    note(f"上次{play}没打完，先重开游戏回到首页")
+    adb_command(adb, serial, "shell", "am", "force-stop", PACKAGE)
+    clear_unfinished_play()
+    return True
+
+
 def write_json(path, payload):
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -431,6 +467,7 @@ def prepare_device(settings, attempt, check, *, checkpoint=None, start_note="开
                 progress = json.loads(checkpoint.read_text(encoding="utf-8"))
                 progress["queue_complete"] = False
                 write_json(checkpoint, progress)
+        leave_unfinished_play(adb, serial, note)
         attempt.stage = "StartUp"
         try:
             open_game(adb, serial)
@@ -693,10 +730,13 @@ def run_oneoff(profile, start_note, progress_label, attempt, *, timeout_minutes=
         args += ["--time-limit-minutes", str(time_limit_minutes)]
     attempt.stage = "Tasks"
     emit_progress("daily", progress_label, state_dir=STATE, persist=True)
+    playing = mark_unfinished_play(profile)
     run_module("maa_run.py", args, attempt, note=note)
     progress = json.loads(checkpoint.read_text(encoding="utf-8"))
     if progress.get("queue_complete") is not True:
         raise RuntimeError("MAA did not confirm completion of the run.")
+    if playing:
+        clear_unfinished_play()
     return progress
 
 

@@ -60,6 +60,8 @@ namespace MaaAutomatesDailies
         private string sessionFailureDetail;
         // run_daily.py exits 75 when another run holds the lock (2 is argparse / startup errors).
         private const int AlreadyRunningExit = 75;
+        // Stopping closes the job, which ends its processes with exit code 0: never read that as done.
+        private const int StoppedExit = -1;
         private string sessionFailureKind;
         private string failureActionMode = "retry";
         private bool waitingForLogin;
@@ -1202,6 +1204,7 @@ namespace MaaAutomatesDailies
                     process.CancelOutputRead();
                     process.CancelErrorRead();
                 }
+                if (stopping) throw new CommandFailed(StoppedExit, "已停止。");
                 if (process.ExitCode != 0)
                 {
                     string reason = String.IsNullOrWhiteSpace(error) ? last : error;

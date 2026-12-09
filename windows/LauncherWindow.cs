@@ -423,9 +423,10 @@ namespace MaaAutomatesDailies
             lastRun = action;
             currentPage = "home";
             bool fromChat = chatRunPending;  // Read before the first await.
+            // Runs asked for in the chat always get a run card there, even if it is collapsed meanwhile.
+            var card = chatOpen || fromChat ? StartChatTask(title) : null;
             bool ok = await Execute(title, action, true);
-            // Runs asked for in the chat always report back there, even if it was collapsed meanwhile.
-            if ((chatOpen || fromChat) && !closing) AddChat(false, ok ? title + " 做完了。" : title + " 没做完，详情看上面的状态。");
+            if (card != null && !closing) FinishChatTask(card, ok);
         }
 
         // Settings changes and checks: no progress card, buttons are disabled meanwhile.
@@ -1226,6 +1227,7 @@ namespace MaaAutomatesDailies
             runTitle = active;
             lastErrorStage = null;
             lastErrorKind = null;
+            lastRunStopped = false;
             if (showProgressView) SetProgress("maa", "正在准备…");
             RefreshHomeView();
             Append(active);
@@ -1245,6 +1247,7 @@ namespace MaaAutomatesDailies
                 Append(ex.Message);
                 if (stopping)
                 {
+                    lastRunStopped = true;
                     lastResult = "已停止。";
                     ShowNotice("已停止。模拟器还开着，需要的话可以手动关掉。", "ok");
                 }
@@ -1521,7 +1524,9 @@ namespace MaaAutomatesDailies
             RenderOffscreen(win, "home-empty", 1040, 720);
             win.chatOpen = true;
             win.chatMessages.Add(new ChatMessage { Me = true, Text = "吃2瓶药刷1-7" });
-            win.chatMessages.Add(new ChatMessage { Text = "刷 1-7 到理智用完，会用掉最多 2 瓶理智药。确定吗？", ConfirmId = "sample" });
+            win.chatMessages.Add(new ChatMessage { Kind = "ask", Text = "刷 1-7 到理智用完，会用掉最多 2 瓶理智药。确定吗？", ConfirmId = "sample" });
+            win.chatMessages.Add(new ChatMessage { Kind = "task", Text = "清日常", State = "ok", Ended = DateTime.Now.AddMinutes(18), Detail = "公招 4★×2 · 1-7 刷了 12 次" });
+            win.chatMessages.Add(new ChatMessage { Kind = "task", Text = "刷 1-7", State = "run", Step = 2, Percent = 50 });
             RenderOffscreen(win, "home-chat", 1040, 720);
             for (int i = 0; i < 12; i++)
             {
@@ -1554,15 +1559,19 @@ namespace MaaAutomatesDailies
             listBefore = win.chatList;
             shown = listBefore.Children.Count;
             win.AddChat(false, "刷 CE-6 2 次 做完了。");
-            if (win.chatList != listBefore || win.chatList.Children.Count != shown + 1)
+            // One bubble, plus a time line when the minute changed.
+            if (win.chatList != listBefore || win.chatList.Children.Count < shown + 1 || win.chatList.Children.Count > shown + 2)
                 throw new InvalidOperationException("a new message rebuilt the chat instead of adding one bubble");
             win.chatOpen = false;
             RenderOffscreen(win, "home-chat-collapsed", 1040, 720);
-            if (FindButton((DependencyObject)win.Content, "展开对话（") == null)
-                throw new InvalidOperationException("collapsed chat shows no 展开对话 button");
+            if (win.chatPeek.Visibility != Visibility.Visible || win.chatPeekText.Text != "助手：刷 CE-6 2 次 做完了。" ||
+                win.chatPeekDot.Visibility == Visibility.Visible)
+                throw new InvalidOperationException("collapsed chat does not show the latest reply");
+            if (win.chatStopChip.Visibility == Visibility.Visible && !win.busy)
+                throw new InvalidOperationException("停止 chip shows with nothing running");
             win.AddChat(false, "清日常 做完了。");
-            if (win.chatReopen == null || win.chatReopen.Text != "展开对话（1 条新消息）")
-                throw new InvalidOperationException("collapsed chat does not count new messages");
+            if (win.chatUnread != 1 || win.chatPeekDot.Visibility != Visibility.Visible)
+                throw new InvalidOperationException("collapsed chat does not mark new messages");
             win.OpenChat();
             if (!win.chatOpen || win.chatUnread != 0) throw new InvalidOperationException("chat did not reopen");
             win.chatOpen = false;

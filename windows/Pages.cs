@@ -140,6 +140,7 @@ namespace MaaAutomatesDailies
             stopBtn.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
             stopBtn.IsEnabled = !stopping;
             UpdateBanner();
+            UpdateChatTask();
         }
 
         // ==================== 首页 ====================
